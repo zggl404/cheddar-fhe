@@ -44,6 +44,7 @@ option(ENABLE_EXTENSION "Enable extension sources" ON)
 option(BUILD_UNITTEST "Build unit tests" ON)
 option(USE_GMP "Use GMP instead of libtommath" OFF)
 option(BUILD_RESNET_EXAMPLE "Build compiler-independent CIFAR ResNet runner" OFF)
+option(BUILD_NCU_BENCH "Build standalone KeySwitch/NTT profiling runner" OFF)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
@@ -122,6 +123,15 @@ target_compile_options(cheddar PRIVATE
 )
 
 # subdirectories
+if(BUILD_NCU_BENCH)
+  if(NOT ENABLE_EXTENSION)
+    message(FATAL_ERROR "NCU benchmark presets require ENABLE_EXTENSION=ON")
+  endif()
+  add_executable(ncu_bench tools/ncu_bench.cpp)
+  target_include_directories(ncu_bench PRIVATE unittest)
+  target_link_libraries(ncu_bench PRIVATE cheddar)
+endif()
+
 if(BUILD_RESNET_EXAMPLE)
   if(NOT ENABLE_EXTENSION)
     message(FATAL_ERROR "ResNet requires ENABLE_EXTENSION=ON")

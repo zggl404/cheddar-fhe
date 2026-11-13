@@ -75,6 +75,14 @@ Explanation of each option. The default value for each option is denoted in **bo
 
 
 
+## Standalone NCU profiling
+
+Build `ncu_bench` with `-DBUILD_NCU_BENCH=ON` to profile complete KeySwitch,
+NTT and INTT operations. The standard-library-only Python workflow collects
+NCU reports and generates Markdown, JSON, CSV and SVG summaries, including
+L1/L2 hit rates. See [the profiling guide](docs/NCU_KEYSWITCH_NTT.md) for offline
+build instructions, commands, measurement boundaries and validation status.
+
 ## Contact
 
 Please use GitHub issues for any suggestions.
