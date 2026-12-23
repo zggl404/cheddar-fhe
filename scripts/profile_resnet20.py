@@ -1,8 +1,10 @@
-"""Profile five single-image Cheddar runs or rebuild a Markdown table from audited traces."""
+"""Measure the ResNet20 main graph and report six categories from a separate Nsight run."""
 import argparse
 from collections import Counter
+from dataclasses import dataclass
 import hashlib
 import os
+from statistics import median
 from pathlib import Path
 import shutil
 import subprocess
@@ -102,43 +104,85 @@ def capture(build, configs):
     for c in configs:
         for g, ids in enumerate(GROUPS, 1):
             run = out/f'c{c}-g{g}'
-            log = run.with_suffix('.log')
-            print(f'Config {c} · images {ids[1:]} · {log}', file=sys.stderr)
             command = [sys.executable, str(ROOT/'scripts/run_inference.py'),
                        '--build-dir', str(build), '--model', 'resnet20', '--resnet-config', str(c),
                        '--weights', str(model), '--cifar', str(out/f'group{g}.bin'),
                        '--count', str(len(ids)), '--warmup', '1', '--encode-mode', 'pre',
-                       '--time-nvtx', 'on', '--time-cpu', 'off', '--time-cuda-event', 'off',
-                       '--split-hybrid', 'off', '--nsys', os.environ.get('NSYS', 'nsys'),
-                       '--timing-dir', str(run), '--log-format', 'json']
-            with log.open('w') as stream:
-                result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
-            if result.returncode:
-                raise RuntimeError(f'Profile failed. See {log}\n{log.read_text()[-1200:]}')
+                       '--main-graph', 'on', '--time-cpu', 'off', '--time-cuda-event', 'off',
+                       '--split-hybrid', 'off', '--log-format', 'json']
+            latency_log = run.with_suffix('.latency.log')
+            launch(command + ['--time-nvtx', 'off'], latency_log)
+            # Fail before the expensive trace if an old binary or unexpected config was used.
+            _, rows = read_run(latency_log, c, False, unprofiled=True)
+            graph_samples(rows, len(ids))
+            launch(command + ['--time-nvtx', 'on', '--nsys', os.environ.get('NSYS', 'nsys'),
+                              '--timing-dir', str(run)], run.with_suffix('.log'))
     return out
 
 
-def summarize(root, c):
-    times, calls = Counter(), Counter()
-    samples = 0
-    params = None
+def launch(command, log):
+    print(f'Running {log}', file=sys.stderr)
+    with log.open('x') as stream:
+        result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise RuntimeError(f'Profile failed. See {log}\n{log.read_text()[-1200:]}')
+
+
+def graph_samples(rows, expected):
+    check(len(rows) == expected and all(type(r.get('main_graph_ns')) is int
+          and r['main_graph_ns'] > 0 and r.get('device') for r in rows),
+          'Missing main graph measurement. Rebuild the new ResNet20 worker.')
+    return [r['main_graph_ns'] for r in rows[1:]]  # Drop one warmup per process.
+
+
+@dataclass
+class Measurements:
+    times: Counter
+    calls: Counter
+    samples: int
+    details: Counter
+    wall: list
+    device: str | None
+
+
+def summarize(root, c, require_latency=False):
+    details, counts = Counter(), Counter()
+    wall = []
+    samples = total_ns = total_calls = 0
+    params = device = None
     for g, ids in enumerate(GROUPS, 1):
         run = root/f'c{c}-g{g}'
         settings, rows = read_run(run/'worker.log', c, False)
         check(params is None or settings == params, f'Changed parameters at {run}')
         params = settings
         check(len(rows) == len(ids), f'Unexpected sample count in {run}')
-        detail, counts = Counter(), Counter()
-        images, launches = trace(run/'nvtx-analysis', detail, counts)
+        latency_log = run.with_suffix('.latency.log')
+        if require_latency or latency_log.exists() or any('main_graph_ns' in r for r in rows):
+            check(latency_log.is_file(), f'Missing independent latency log {latency_log}')
+            other, latency = read_run(latency_log, c, False, unprofiled=True)
+            check(other == params, f'Latency parameters differ at {run}')
+            graph_samples(rows, len(ids))  # Check mode only. Ignore profiled wall times.
+            wall.extend(graph_samples(latency, len(ids)))
+            device = device or rows[0]['device']
+            for a, b in zip(rows, latency):
+                check(a['device'] == b['device'] == device and all(
+                    a[k] == b[k] for k in ('image', 'label', 'prediction', 'baby_step', 'relu_range')),
+                    f'Latency and trace mismatch at {run}, image {a["image"]}')
+        images, launches = trace(run/'nvtx-analysis', details, counts,
+                                 verify_output=latency_log.exists())
         check(sorted(images) == list(range(1, len(ids))), f'Incomplete trace {run}')
-        check(sum(detail.values()) == sum(sum(x.values()) for x in images.values())
-              and sum(counts.values()) == sum(launches.values()), f'Inconsistent totals in {run}')
         samples += len(images)
-        for key, ns in detail.items():
-            times[key[0]] += ns
-            calls[key[0]] += counts[key]
-    check(samples == 5 and sum(times.values()) > 0, 'Expected five nonempty samples')
-    return times, calls, samples
+        total_ns += sum(sum(v.values()) for v in images.values())
+        total_calls += sum(launches.values())
+    check(sum(details.values()) == total_ns and sum(counts.values()) == total_calls,
+          'Inconsistent category totals')
+    check(samples == 5 and len(wall) in (0, samples) and sum(details.values()) > 0,
+          'Incomplete set of main graph or kernel measurements')
+    times, calls = Counter(), Counter()
+    for key, ns in details.items():
+        times[key[0]] += ns
+        calls[key[0]] += counts[key]
+    return Measurements(times, calls, samples, details, wall, device)
 
 
 def table(times, calls, samples):
@@ -159,6 +203,110 @@ def table(times, calls, samples):
     ])
 
 
+DESCRIPTIONS = {
+    'NTTPhase1': 'Forward NTT, stage 1',
+    'NTTPhase2': 'Forward NTT, stage 2',
+    'INTTPhase1': 'Inverse NTT, stage 1',
+    'INTTPhase2': 'Inverse NTT, stage 2 including fused scaling',
+    'NTTPhase2ForModDown': 'Forward NTT with ModDown correction',
+    'ModSwitchMatrixMult': 'Basis conversion and modular reduction',
+    'BSFusedKernel': 'Baby-step key inner product',
+    'GSFusedKernel': 'Giant-step multiply-accumulate',
+    'BSGSFusedKernel': 'Key inner product and plaintext multiply-accumulate',
+    'CPAccumAdd': 'Multiply-accumulate with addition',
+    'Sum': 'Element-wise addition', 'Sub': 'Element-wise subtraction',
+    'Neg': 'Negation', 'Mult': 'Element-wise multiplication',
+    'AddConst': 'Add a constant', 'SubConst': 'Subtract a constant',
+    'SubOppositeConst': 'Subtract from a constant',
+    'Tensor': 'Ciphertext tensor product', 'TensorSquare': 'Ciphertext square',
+    'MultImaginaryUnit': 'Multiply by the imaginary unit',
+    'Permute': 'Automorphism', 'PermuteAccum': 'Permute and accumulate',
+    'PermuteAccumAdd': 'Permute, accumulate and add',
+    'ModUpToMax1': 'Modulus extension from one limb',
+    'ModUpToMax2': 'Modulus extension from two limbs',
+    'FindPlaintextCompressionLog': 'Find plaintext compression factor',
+    'PackPlaintext': 'Pack plaintext',
+}
+
+
+def description(group, kernel):
+    if kernel == 'CPAccum':
+        return ('Evaluation key multiply-accumulate' if group == 'IP'
+                else 'Plaintext or constant multiply-accumulate')
+    return DESCRIPTIONS[kernel]
+
+
+def report(c, data):
+    q, p, _, level, boots = PROFILES[c]
+    total = sum(data.times.values())
+    samples = data.samples
+
+    def ms(ns):
+        return f'{ns/samples/1e6:.3f}'
+
+    def pct(ns, denominator=total):
+        return f'{100*ns/denominator:.2f}%'
+
+    def calls(n):
+        return f'{n//samples:,}' if n % samples == 0 else f'{n/samples:,.1f}'
+
+    latency = ms(sum(data.wall)) if data.wall else 'Not measured (legacy trace)'
+    lines = [
+        f'## Config {c} · {boots} Boot', '',
+        '### 1. Performance Overview', '',
+        '| Metric | Value |', '|---|---:|',
+        f'| **Main Graph Latency (ms/image)** | **{latency}** |',
+    ]
+    if data.wall:
+        lines += [f'| Main Graph Median (ms/image) | {median(data.wall)/1e6:.3f} |',
+                  f'| GPU | {data.device} |']
+    lines += [
+        f'| Kernel Sum (ms/image) | {ms(total)} |',
+        f'| Kernel Calls/image | {calls(sum(data.calls.values()))} |',
+        '| Model | ResNet20 |', f'| Configuration | Config {c} |',
+        '| Ring Dimension | 65536 |', '| Scale (bits) | 40 |',
+        f'| Q / P (limbs) | {q} / {p} |', '| CtS / EvalMod / StC | 4 / 8 / 3 |',
+        f'| Boot Output Level | {level} |', f'| Boot Count/image | {boots} |',
+        '| Encoding Mode | Pre-encoded |', f'| Measured Images | {samples} |', '',
+        '### 2. Kernel Category Breakdown', '',
+        '| Category | Time (ms/image) | Percentage | Calls/image |', '|---|---:|---:|---:|',
+    ]
+    ops = {k: Counter() for k in CATEGORIES}
+    for (group, name, op), ns in data.details.items():
+        # Separate contexts where the same kernel implements distinct operations.
+        context = op if group in ('BConv', 'IP') else ''
+        ops[group][name, context] += ns
+    for k in CATEGORIES:
+        ns = data.times[k]
+        check(ns == sum(ops[k].values()), f'Operation totals differ for {k}')
+        lines.append(f'| {k} | {ms(ns)} | {pct(ns)} | {calls(data.calls[k])} |')
+    lines += [
+        f'| **Kernel Sum** | **{ms(total)}** | **100%** | **{calls(sum(data.calls.values()))}** |',
+        '', '### 3. Operation Classification', '',
+        '| Category | Kernel | Description |', '|---|---|---|',
+    ]
+    for k in CATEGORIES:
+        for name in sorted({name for name, _ in ops[k]}):
+            lines.append(f'| {k} | {name} | {description(k, name)} |')
+    lines += ['', '### 4. Detailed Operation Breakdown']
+    for index, k in enumerate(CATEGORIES, 1):
+        lines += ['', f'#### 4.{index} {k}', '']
+        if not ops[k]:
+            lines.append('No kernel calls.')
+            continue
+        context = k in ('BConv', 'IP')
+        lines += ['| Kernel |' + (' Operation |' if context else '') +
+                  ' Time (ms/image) | Category % | Total % |',
+                  '|---|' + ('---|' if context else '') + '---:|---:|---:|']
+        for (name, op), ns in ops[k].most_common():
+            label = f'{name} | {op}' if context else name
+            lines.append(f'| {label} | {ms(ns)} | {pct(ns, data.times[k])} | {pct(ns)} |')
+        subtotal = data.times[k]
+        lines.append('| **Total** |' + (' |' if context else '') +
+                     f' **{ms(subtotal)}** | **100%** | **{pct(subtotal)}** |')
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['profile', 'report'])
@@ -172,14 +320,23 @@ def main():
     else:
         configs = [c for c in PROFILES if any(root.glob(f'c{c}-g*'))]
         check(configs, f'No Cheddar profile groups under {root}')
+    reports = ['# Cheddar ResNet20 Performance Report',
+               'Main Graph latency uses a separate unprofiled run from stem to FC, '
+               'with all streams synchronized at the boundaries. '
+               'Each group excludes one warmup image. Kernel Sum counts every kernel duration '
+               'in full, including concurrent kernels. Category % uses the category subtotal. '
+               'Total % uses Kernel Sum.']
     tables = []
     for c in configs:
-        block = table(*summarize(root, c))
+        data = summarize(root, c, require_latency=args.mode == 'profile')
+        reports.append(report(c, data))
+        block = table(data.times, data.calls, data.samples)
         tables.append(f'### Config {c} · {PROFILES[c][-1]} Boot\n\n{block}' if len(configs)>1 else block)
-    result = '\n\n'.join(tables) + '\n'
-    target = root/'table.md'
+    (root/'table.md').write_text('\n\n'.join(tables) + '\n', encoding='utf-8')
+    result = '\n\n'.join(reports) + '\n'
+    target = root/'report.md'
     target.write_text(result, encoding='utf-8')
-    print(f'Table: {target}', file=sys.stderr)
+    print(f'Report: {target}', file=sys.stderr)
     print(result, end='')
 
 

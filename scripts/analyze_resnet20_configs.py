@@ -38,16 +38,21 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def trace(folder, details, counts, phases=None):
+def trace(folder, details, counts, phases=None, *, verify_output=False):
     audit = json.loads((folder / 'summary.json').read_text())
     check(audit['nvtx_range_audit']['verified'] and not audit['split_hybrid']
           and not any(audit[k] for k in ('uncorrelated_records', 'duplicate_records',
                                         'accounting_error_ns')), f'{folder} invalid NVTX audit')
     totals, launches = defaultdict(Counter), Counter()
+    last_graph, first_output = {}, {}
     with gzip.open(folder / 'gpu_activities.csv.gz', 'rt') as stream:
         for row in csv.DictReader(stream):
-            if (row['kind'] != 'kernel' or row['measured'] != '1'
-                    or row['phase'] not in FHE_PHASES):
+            if row['kind'] != 'kernel' or row['measured'] != '1':
+                continue
+            if verify_output and row['phase'] == 'validation_output_ms':
+                image, start = int(row['image']), int(row['start_ns'])
+                first_output[image] = min(first_output.get(image, start), start)
+            if row['phase'] not in FHE_PHASES:
                 continue
             name = row['name'].split('<', 1)[0].split('(')[0].split('::')[-1]
             group = category(name, row['op'])
@@ -55,6 +60,8 @@ def trace(folder, details, counts, phases=None):
             check(ns == int(row['end_ns']) - int(row['start_ns']) and ns > 0,
                   f'{folder} invalid kernel duration')
             image = int(row['image'])
+            if verify_output:
+                last_graph[image] = max(last_graph.get(image, 0), int(row['end_ns']))
             totals[image][group] += ns
             launches[image] += 1
             key = (group, name, row['op'])
@@ -65,6 +72,11 @@ def trace(folder, details, counts, phases=None):
     check(sorted(totals) == audit['measured_images'] and audit['warmup_images'] == [0]
           and sum(launches.values()) == audit['measured_kernel_launches'],
           f'{folder} launch or image mismatch')
+    if verify_output:
+        # Input or intermediate decrypt/decode would launch output kernels before FC ends.
+        check(first_output.keys() == last_graph.keys() and all(
+            first_output[i] >= end for i, end in last_graph.items()),
+            f'{folder} expected output kernels only after the main graph')
     for item in audit['images']:
         i = item['image']
         check(sum(totals[i].values()) == item['kernel_total_ns']
@@ -72,11 +84,12 @@ def trace(folder, details, counts, phases=None):
     return totals, launches
 
 
-def read_run(path, c, reference):
+def read_run(path, c, reference, *, unprofiled=False):
     lines = path.read_text().splitlines()
     settings, = [json.loads(s[10:]) for s in lines if s.startswith('RUN_PARAM ')]
     check(settings['plaintext_reference'] == reference and not settings['split_hybrid']
-          and settings['time_nvtx'] != reference and settings['time_cpu'] == reference
+          and settings['time_nvtx'] == (not reference and not unprofiled)
+          and settings['time_cpu'] == reference
           and not settings['time_cuda_event'] and settings['numerical_gate'] == 'strict',
           f'{path} unexpected timing or validation settings')
     params, = [json.loads(s[6:]) for s in lines if s.startswith('PARAM ')]

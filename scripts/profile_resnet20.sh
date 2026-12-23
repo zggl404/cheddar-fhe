@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native single-GPU ResNet20 profiling. Only the Markdown table goes to stdout.
+# Native single-GPU ResNet20 profiling. Only the Markdown report goes to stdout.
 set -euo pipefail
 umask 077
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

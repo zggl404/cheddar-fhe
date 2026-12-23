@@ -1,6 +1,6 @@
-# Cheddar · ResNet20 单卡六分类测试
+# Cheddar · ResNet20 单卡主图计时与六分类报告
 
-在已有的 Linux CUDA 开发容器内运行。默认使用一张 NVIDIA H20（SM 90），执行 CIFAR-10 ResNet20 密文推理。脚本直接调用 CMake、NVCC 和 Nsight Systems，完成后在终端打印 Markdown 表格，并保存为 `table.md`。
+在已有的 Linux CUDA 开发容器内运行。默认使用一张 NVIDIA H20（SM 90），执行 CIFAR-10 ResNet20 密文推理。脚本直接调用 CMake、NVCC 和 Nsight Systems，完成后在终端打印 Markdown 报告，并保存为 `report.md`。
 
 ## 1. 准备环境
 
@@ -18,15 +18,19 @@ cmake --version
 
 如果 CMake 缺失或版本过低，在当前 Python 环境运行 `python3 -m pip install cmake==3.29.6`。若 `nsys` 不在 PATH，脚本会搜索 `/opt/nvidia` 下常见的安装目录，也可以用 `export NSYS=/实际路径/nsys` 指定可执行文件。
 
-## 2. Clone 并一键运行
+## 2. 一键运行
+
+在仓库根目录执行。使用源码压缩包时，解压后直接设置数据路径。
 
 ```bash
-git clone --branch cheddar_ntt_bconv --single-branch https://github.com/zggl404/cheddar-fhe.git
-cd cheddar-fhe
-bash scripts/profile_resnet20.sh
+# 远端已有分支时可先克隆
+# git clone --branch cheddar_cnn_ntt_profile --single-branch https://github.com/zggl404/cheddar-fhe.git
+# cd cheddar-fhe
+export CIFAR_BIN=/data/cifar-10-batches-bin/test_batch.bin
+CUDA_ARCH=90 CONFIG=1 bash scripts/profile_resnet20.sh
 ```
 
-首次运行会下载 RMM 22.12 头文件、[ACE ResNet20 模型](https://github.com/ant-research/ace-compiler/blob/65f4493ec7475cfb6a2d9179138655a2a0f0d28f/model/resnet20_cifar10_pre.onnx)和 [CIFAR-10 二进制测试数据](https://www.cs.toronto.edu/~kriz/cifar.html)，校验默认模型和测试集的 SHA-256，导出权重并缓存到 `build/profile-deps/`。缺少 ONNX 和 NumPy 时，脚本会通过 pip 安装到该缓存目录。编译使用 Release、GMP 和 NVTX。
+将 `CIFAR_BIN` 改为已有的二进制测试文件路径，首次运行会自动编译。脚本按需下载 RMM 22.12 头文件和[ACE ResNet20 模型](https://github.com/ant-research/ace-compiler/blob/65f4493ec7475cfb6a2d9179138655a2a0f0d28f/model/resnet20_cifar10_pre.onnx)。仅在没有指定 `CIFAR_BIN` 时下载 [CIFAR-10 二进制测试数据](https://www.cs.toronto.edu/~kriz/cifar.html)，校验默认模型和测试集的 SHA-256，导出权重并缓存到 `build/profile-deps/`。缺少 ONNX 和 NumPy 时，脚本会通过 pip 安装到该缓存目录。编译使用 Release、GMP 和 NVTX。
 
 ### 选择参数
 
@@ -62,19 +66,37 @@ export CIFAR_BIN=/data/cifar-10-batches-bin/test_batch.bin
 bash scripts/profile_resnet20.sh
 ```
 
-## 3. 查看表格
+## 3. 查看报告
 
-每次运行生成独立的 `validation/resnet20-profile-*/` 目录。终端会显示本次路径，表格列为 NTT、BConv、IP、Elem-Op、Fused、Other 和 Kernel Sum。三行分别是每图平均毫秒数、占总时长的百分比和每图平均 Kernel 调用次数。
+每次运行使用独立的 `validation/resnet20-profile-*/` 目录。标准输出为完整报告，进度和路径写入标准错误。`table.md` 保留原有六分类横表。
 
 ```bash
 RUN=$(ls -dt validation/resnet20-profile-*/ | head -1)
-cat "${RUN}table.md"
+cat "${RUN}report.md"
 
-# 从已有采集记录重新生成表格，无需 GPU
+# 使用已有日志和压缩 trace 重建报告，无需 GPU
 bash scripts/profile_resnet20.sh report "$RUN"
 ```
 
-为控制单次 trace 大小，每组先用第 0 张预热，再分别测量第 1–2、3–4、5 张，五张等权平均。仅累加线性层、Boot、激活和图操作的 GPU kernel 时长。重叠执行的 kernel 各自按完整时长计算，排除预热、输入输出、拷贝、清零及明文验证，Kernel Sum 不能用作端到端推理延迟。
+每个配置依次输出四部分，参见[实测报告](docs/resnet20-profile.md)。
+
+| 部分 | 内容 |
+|---|---|
+| Performance Overview | 独立测得的主图平均值、中位数、设备、参数、Kernel Sum 和调用次数 |
+| Kernel Category Breakdown | 六类 kernel 的每图累计毫秒数、占比和调用次数 |
+| Operation Classification | 实际执行的 kernel 及其运算说明 |
+| Detailed Operation Breakdown | 各操作时间、类内占比和占 Kernel Sum 的比例。BConv 与 IP 进一步按 NVTX 上下文拆分 |
+
+## 4. 测量边界
+
+每组先用第 0 张预热，三组分别测量第 1–2、3–4、5 张，五张等权平均。每组用相同的输入、权重、GPU 和参数启动两个独立进程，均使用 `--main-graph on`、预编码权重和原有多 stream 调度。
+
+1. **Main Graph Latency** 来自关闭 Nsight、NVTX 和逐层计时的进程。输入加密后同步设备，用单调时钟从 stem 卷积前计到 FC 完成并同步所有 stream 后。包含主图内部 CPU 调度、内存操作和等待。排除模型准备、输入加密和输出解密。原始纳秒数记录在 `c*-g*.latency.log` 的 `RESULT.main_graph_ns`。
+2. **Kernel Sum** 来自 Nsight Systems 进程。仅累加线性层、Boot、激活和图操作的 GPU kernel，排除预热、输入输出、拷贝及清零。每个并行 kernel 都计入完整时长。百分比以本类总时长或 Kernel Sum 为分母，不能解释为主图延迟占比。
+
+性能构建指定 `CHEDDAR_PLAINTEXT_REFERENCE=OFF`。ResNet20 推理移除了输入、逐层和 FC 的密文解密检查，仅在计时结束后解密一次以读取预测。脚本核对两次运行的预测一致性、参数、Boot 次数和 trace 完整性，并确认所有输出阶段的 kernel 都在主图完成后执行。该核对不代表完整精度验证。单独构建的 `resnet_cifar_reference` 可用于逐层验证，不参加性能测量。
+
+历史 trace 缺少独立主图计时，报告显示 `Not measured (legacy trace)`。新版记录缺失任一组计时日志会报错。
 
 | 分类 | 统计内容 |
 |---|---|

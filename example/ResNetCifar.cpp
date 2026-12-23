@@ -71,6 +71,7 @@ struct Options {
   int start=0, count=1, max_blocks=1, probe_stage=2, baby_step=0, scale_bits=40;
   int stc_levels=0;
   int resnet_config=0;
+  bool main_graph=false;
   double relu_range=kRange;
   example::RunOptions run;
 };
@@ -89,6 +90,10 @@ Options Parse(int argc,char** argv) {
     else if(a=="--probe-stage") o.probe_stage=std::stoi(v);
     else if(a=="--baby-step") o.baby_step=std::stoi(v);
     else if(a=="--scale-bits") o.scale_bits=std::stoi(v);
+    else if(a=="--main-graph") {
+      Require(v=="on" || v=="off","--main-graph requires on or off");
+      o.main_graph=v=="on";
+    }
     else if(a=="--resnet-config") {
       Require(v=="1" || v=="2" || v=="3","--resnet-config requires 1, 2 or 3");
       o.resnet_config=std::stoi(v);
@@ -211,7 +216,7 @@ class Runner {
       context_->encoder_.Encode(plaintext,2,context_->param_.GetScale(2),message);
       client_.Encrypt(ciphertext,plaintext);
     });
-    Check("input");
+    if constexpr(example::kPlaintextReference)Check("input");
   }
   template<class F> void Audit(F f) {
     const auto before=Encoder<Word>::GetEncodingStats();f();
@@ -220,6 +225,7 @@ class Runner {
     Require(fhe_encode_calls==0&&after.cpu_attempts==0,"encoding inside FHE evaluation");
   }
   template<class F> void Evaluate(InferencePhase phase,F f) { Audit([&]{timing.Gpu(phase,f);}); }
+  // Only the reference build and the explicit boot probe inspect intermediate ciphertexts.
   void Check(const std::string& name) {
     timing.Gpu(InferencePhase::ValidationOutput,[&]{
       Pt plaintext; client_.Decrypt(plaintext,ciphertext);
@@ -257,13 +263,13 @@ class Runner {
     Evaluate(InferencePhase::Linear,[&]{operation->Evaluate(ciphertext,ciphertext,client_.GetEvkMap());});
     shape=Tensor(w.shape[0],shape.width/stride,shape.pack*stride);
     example::PlaintextReference(timing,[&]{reference=Conv(reference,w,b,stride);exact=Conv(exact,w,b,stride);});
-    Check(prefix);
+    if constexpr(example::kPlaintextReference)Check(prefix);
   }
   void Relu(const std::string& name) {
     GpuTraceRange trace("layer", name.c_str());
     example::PlaintextReference(timing,[&]{ApplyRelu(reference,true,name,range_);ApplyRelu(exact,false,name,range_);});
     Audit([&]{relu->Evaluate(ciphertext,ciphertext,client_.GetEvkMap(),&timing);});
-    Check(name);
+    if constexpr(example::kPlaintextReference)Check(name);
   }
   void Block(int stage,int index) {
     const std::string prefix="layer"+std::to_string(stage)+"."+std::to_string(index);
@@ -290,7 +296,8 @@ class Runner {
       if(!projection) context_->LevelDown(skip,skip,0);
       context_->Add(ciphertext,ciphertext,skip);
     });
-    example::PlaintextReference(timing,[&]{Add(reference,skip_ref);Add(exact,skip_exact);});Check(prefix+".add");
+    example::PlaintextReference(timing,[&]{Add(reference,skip_ref);Add(exact,skip_exact);});
+    if constexpr(example::kPlaintextReference)Check(prefix+".add");
     Relu(prefix+".relu2");
   }
   void Classify() {
@@ -301,14 +308,16 @@ class Runner {
     EvkRequest request; pooling->AddRequiredRotations(request); PrepareKeys(request);
     Evaluate(InferencePhase::Linear,[&]{GpuTraceRange layer("layer","avgpool");pooling->Evaluate(ciphertext,ciphertext,client_.GetEvkMap());});
     shape=Tensor(shape.channels,1);
-    example::PlaintextReference(timing,[&]{reference=Pool(reference);exact=Pool(exact);});Check("avgpool");
+    example::PlaintextReference(timing,[&]{reference=Pool(reference);exact=Pool(exact);});
+    if constexpr(example::kPlaintextReference)Check("avgpool");
     const auto& w=model_->At("fc.weight"); const auto& b=model_->At("fc.bias");
     PackedLinear* classifier=Cached("fc");
     if(!classifier) {timing.Gpu(InferencePhase::WeightPrepare,[&]{fc=MakeClassifier(context_,w,b,bs_,range_);});classifier=fc.get();}
     request.clear(); classifier->AddRequiredRotations(request); PrepareKeys(request);
     Evaluate(InferencePhase::Linear,[&]{GpuTraceRange layer("layer","fc");classifier->Evaluate(ciphertext,ciphertext,client_.GetEvkMap());});
     shape=Tensor(10,1);
-    example::PlaintextReference(timing,[&]{reference=FC(reference,w,b);exact=FC(exact,w,b);});Check("fc");
+    example::PlaintextReference(timing,[&]{reference=FC(reference,w,b);exact=FC(exact,w,b);});
+    if constexpr(example::kPlaintextReference)Check("fc");
   }
   int Prediction() {
     Pt pt; client_.Decrypt(pt,ciphertext); std::vector<Complex> out; context_->encoder_.Decode(out,pt);
@@ -413,6 +422,17 @@ int main(int argc,char** argv) {
     example::PrintRunParameters(options.run);
     Model model{};
     if(!options.weights.empty()) model=LoadModel(options.weights);
+    if(options.main_graph)
+      Require(options.mode=="full" && model.depth==20 && options.run.encoding=="pre" &&
+              !example::kPlaintextReference && !options.run.ks_profile &&
+              !options.run.cuda_event_timing && !options.run.verbose && options.run.Json(),
+              "--main-graph on requires preencoded full ResNet20, JSON logs, no reference or scope timers");
+    cudaDeviceProp device{};
+    if(options.main_graph) {
+      int id=0;
+      Require(cudaGetDevice(&id)==cudaSuccess && cudaGetDeviceProperties(&device,id)==cudaSuccess,
+              "cannot identify main graph GPU");
+    }
     if(options.mode=="reference") {
       Reference(options,model,report);report.complete=true;return 0;
     }
@@ -498,6 +518,8 @@ int main(int argc,char** argv) {
       if(options.run.CoarseTiming())Sync();
       runner.timing.Reset();const auto inference_begin=Clock::now();
       {
+      Clock::time_point graph_begin{};
+      int64_t main_graph_ns=0;
       int label;Tensor input(3,32);runner.timing.Cpu(InferencePhase::Input,[&]{input=ReadCifar(options.cifar,image,model,label);});
       const uint64_t previous_boots=runner.relu?runner.relu->BootCount():0;
       runner.max_error=0;
@@ -508,7 +530,13 @@ int main(int argc,char** argv) {
         runner.timing.Cpu(InferencePhase::Input,[&]{for(size_t i=0;i<probe.values.size();++i)probe.values[i]=.8*std::sin(i*.071);});
         runner.Encrypt(probe);runner.Block(stage,0);
       } else {
-        runner.Encrypt(input);runner.Convolution("stem",1);
+        runner.Encrypt(input);
+        if(options.main_graph) {
+          Require(runner.preencoded,"expected preencoded weights");
+          Sync();
+          graph_begin=Clock::now();
+        }
+        runner.Convolution("stem",1);
         if(options.mode!="conv") {
           runner.Relu("stem.relu");
           int blocks=0;
@@ -521,6 +549,10 @@ int main(int argc,char** argv) {
       int prediction=-1;
       if(options.mode=="full") {
         runner.Classify();
+        if(options.main_graph) {
+          Sync();  // Complete work on all streams before reading the clock.
+          main_graph_ns=InferenceNanoseconds(graph_begin);
+        }
         if(model.depth==20)
           Require(runner.relu->BootCount()-previous_boots==(single_boot?19u:38u),
                   "ResNet20 Boot count mismatch");
@@ -529,7 +561,7 @@ int main(int argc,char** argv) {
       runner.timing.Cpu(InferencePhase::ValidationOutput,[&]{
       auto stats=Encoder<Word>::GetEncodingStats();
       size_t free=0,total=0;cudaMemGetInfo(&free,&total);
-      if(!options.run.TimingEnabled()) {
+      if(!options.run.TimingEnabled() && !options.main_graph) {
         example::PrintCompactInference(options.run,"ResNet"+std::to_string(model.depth),image,label,prediction,runner.logits,runner.numerical);
       } else if(options.run.Json()) {
       std::cout<<"RESULT {";runner.numerical.WriteFields(std::cout);
@@ -553,6 +585,8 @@ int main(int argc,char** argv) {
         <<",\"fhe_vs_polynomial_logits\":"<<runner.final_poly_error
         <<",\"fhe_vs_relu_logits\":"<<runner.final_relu_error;
       else std::cout<<",\"fhe_vs_polynomial_logits\":null,\"fhe_vs_relu_logits\":null";
+      if(options.main_graph)std::cout<<",\"main_graph_ns\":"<<main_graph_ns
+          <<",\"device\":\""<<device.name<<"\"";
       std::cout<<",\"resident_gpu_bytes\":"<<(total-free);
       if(options.mode=="full") {
         auto array=[&](const char* name,const std::vector<double>& values) {
@@ -579,7 +613,7 @@ int main(int argc,char** argv) {
       report.AddImage(-1,runner.timing.Finish(probe_begin),runner.numerical);
     auto stats=Encoder<Word>::GetEncodingStats();
     Require(stats.cpu_attempts==0 && stats.gpu_vectors>0,"GPU-only encoding audit failed");
-    if(options.run.TimingEnabled()&&(options.run.Json()||options.run.verbose))std::cout<<"GPU_ONLY_PASS vectors="<<stats.gpu_vectors<<" constants="<<stats.gpu_constants
+    if((options.main_graph||options.run.TimingEnabled())&&(options.run.Json()||options.run.verbose))std::cout<<"GPU_ONLY_PASS vectors="<<stats.gpu_vectors<<" constants="<<stats.gpu_constants
              <<" cpu_attempts="<<stats.cpu_attempts<<" fhe_encode_calls="<<runner.fhe_encode_calls<<std::endl;
     report.complete=true;
     return 0;
