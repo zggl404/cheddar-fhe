@@ -17,7 +17,7 @@ import time
 
 from analyze_gpu_activity import analyze
 from inference_timing import validate_gpu_overlap, validate_run
-from run_inference import MODELS, ROOT
+from run_inference import MODELS, ROOT, nsys_profile_prefix
 
 
 def number(value, name):
@@ -46,7 +46,7 @@ def run_phase(args, model, binary, weights, keys, mode, folder, count, encoding,
         '--time-cpu', 'off', '--time-cuda-event', 'off', '--time-nvtx', 'on' if nvtx else 'off',
         '--timing-file', str(folder/'wall.json')]
     if nvtx:
-        command = [args.nsys, 'profile', '--trace=cuda,nvtx', '--sample=none', '--cpuctxsw=none', '--cuda-event-trace=false',
+        command = [*nsys_profile_prefix(args.nsys),
                    '--export=sqlite', '--output='+str(folder/'nvtx'), *command]
     (folder/'command.json').write_text(json.dumps(command, indent=2)+'\n')
     print(f'  {model}: {folder.name}', flush=True)

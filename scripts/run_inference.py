@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run CIFAR-10 inference with independently switched CPU, CUDA Event and NVTX timing."""
 import argparse
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,18 @@ from inference_timing import validate_gpu_overlap, summarize, validate_run, vali
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ('resnet20', 'resnet32', 'resnet44', 'resnet56', 'resnet110',
           'vgg11', 'vgg16', 'mobilenet', 'squeezenet', 'alexnet')
+
+
+@lru_cache(maxsize=None)
+def nsys_profile_prefix(binary):
+    # Some bundled Nsight Systems CLIs have no CUDA event tracing switch.
+    help_text = subprocess.run([binary, 'profile', '--help'], text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               check=True).stdout
+    options = (binary, 'profile', '--trace=cuda,nvtx', '--sample=none', '--cpuctxsw=none')
+    if '--cuda-event-trace' in help_text:
+        options += ('--cuda-event-trace=false',)
+    return options
 
 
 def process_wall(fallback_start):
@@ -124,7 +137,7 @@ def main():
             if events:
                 command += ['--event-file', str(csv)]
             if nvtx:
-                command = [nsys, 'profile', '--trace=cuda,nvtx', '--sample=none', '--cpuctxsw=none', '--cuda-event-trace=false',
+                command = [*nsys_profile_prefix(nsys),
                            '--force-overwrite=true', '--export=sqlite', '--output='+str(folder/'nvtx'), *command]
             (folder/'command.json').write_text(json.dumps(dict(command=command), indent=2)+'\n')
             result = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -212,7 +225,7 @@ def main():
                 report['enabled_methods'] = dict(cpu=cpu, cuda_event=events, nvtx=nvtx)
                 print_timing(name, report, args.log_format == 'json')
             (folder/'summary.json').write_text(json.dumps(reports, indent=2)+'\n')
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print(f'FAILED timing: {error}', file=sys.stderr)
         return 1
     return 0

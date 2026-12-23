@@ -57,6 +57,10 @@ raise SystemExit(code)
 NSYS=r'''
 import json,sqlite3,subprocess,sys
 from pathlib import Path
+if sys.argv[1:]==['profile','--help']:
+    if Path(sys.argv[0]).name=='nsys':print('--cuda-event-trace=<bool>')
+    raise SystemExit(0)
+assert ('--cuda-event-trace=false' in sys.argv)==(Path(sys.argv[0]).name=='nsys')
 start=next(i for i,a in enumerate(sys.argv) if a.startswith('--output='))
 path=Path(sys.argv[start].split('=',1)[1]+'.sqlite')
 command=sys.argv[start+1:];code=subprocess.call(command)
@@ -100,7 +104,7 @@ def executable(path,code):
 with tempfile.TemporaryDirectory(prefix='cheddar-nvtx-batch-test-') as temporary:
     folder=Path(temporary);build=folder/'build'
     for name in ('resnet_cifar','cnn_cifar'):executable(build/'example'/name,WORKER)
-    executable(folder/'time',TIME);executable(folder/'nsys',NSYS)
+    executable(folder/'time',TIME);executable(folder/'nsys',NSYS);executable(folder/'nsys-old',NSYS)
     models=folder/'models';models.mkdir()
     for model in MODELS:(models/(model+'.bin')).write_text('ok')
     cifar=folder/'test_batch.bin';cifar.write_bytes(b'fixture')
@@ -146,6 +150,7 @@ with tempfile.TemporaryDirectory(prefix='cheddar-nvtx-batch-test-') as temporary
     assert fused['nvtx_keyswitch_kernel_diagnostic_ms']==3 and not fused['timing_diagnostic_only']
     assert fused['nvtx_hybrid_kernel_diagnostic_ms']==2  # The 1 ms internal gap belongs to Hybrid.
     fused_launch=launch.copy()
+    fused_launch[fused_launch.index('--nsys')+1]=str(folder/'nsys-old')
     fused_launch[fused_launch.index('--split-hybrid')+1]='off'
     fused_launch[fused_launch.index('--timing-dir')+1]=str(folder/'fused-launcher')
     result=subprocess.run(fused_launch,text=True,capture_output=True)
