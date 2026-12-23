@@ -1,0 +1,250 @@
+{
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "reported_vram_mib": 32760,
+  "cuda": "12.8",
+  "sm": 89,
+  "baseline": "44382a8",
+  "source": "8e79d9d",
+  "commits": {
+    "v0": "44382a8",
+    "v1": "7d99abb",
+    "v2": "55a4261",
+    "v3": "fb23984"
+  },
+  "warmup": 1,
+  "image_ids": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "metric": "worker inference_ms, excluding image 0, no profiling, plaintext reference off",
+  "weights_sha256": {
+    "resnet20": "6c21c8ba85d1ed33377d5d6ef527f29aa13668dfa7a8e4f8bd7f756d959fcf22",
+    "squeezenet": "daa47e5bc6f446edb59b16c8730605efecd0d6ed07693c2e81b9c83cb4f84e7b"
+  },
+  "test_batch_sha256": "8e2eb146ae340b09e24670f29cabc6326dba54da8789dab6768acf480273f65b",
+  "models": {
+    "resnet20": {
+      "ring_dimension": 65536,
+      "slots": 16384,
+      "max_level": 24,
+      "boot_output_level": 8,
+      "stc_start_level": 12,
+      "param_sha256": "8585f561b6c95cdfb2c3a029e2fcdfbde08543a9f160a02485755d63d1b5c4a4",
+      "encode_mode": "pre",
+      "predictions": [
+        3,
+        8,
+        8,
+        0,
+        6,
+        6
+      ],
+      "labels": [
+        3,
+        8,
+        8,
+        0,
+        6,
+        6
+      ],
+      "v0": {
+        "key_count": 230,
+        "samples_ms": [
+          1330.676412,
+          1328.139312,
+          1327.242973,
+          1327.676965,
+          1327.493675,
+          1327.958035
+        ],
+        "mean_ms": 1327.702192,
+        "median_ms": 1327.676965,
+        "max_logits_delta_vs_v0": 0.0
+      },
+      "v1": {
+        "key_count": 230,
+        "samples_ms": [
+          1317.630662,
+          1316.863515,
+          1316.366017,
+          1316.58714,
+          1317.913005,
+          1324.50585
+        ],
+        "mean_ms": 1318.4471054,
+        "median_ms": 1316.863515,
+        "max_logits_delta_vs_v0": 0.0003060589899996913
+      },
+      "v2": {
+        "key_count": 230,
+        "samples_ms": [
+          1311.926649,
+          1310.750038,
+          1310.184414,
+          1310.80599,
+          1310.460362,
+          1311.043843
+        ],
+        "mean_ms": 1310.6489294,
+        "median_ms": 1310.750038,
+        "max_logits_delta_vs_v0": 0.0004515823000001973
+      },
+      "v3": {
+        "key_count": 234,
+        "samples_ms": [
+          1094.377463,
+          1093.511543,
+          1094.111576,
+          1094.723546,
+          1093.81449,
+          1094.394561
+        ],
+        "mean_ms": 1094.1111432,
+        "median_ms": 1094.111576,
+        "max_logits_delta_vs_v0": 0.000689902199999537
+      },
+      "latency_reduction_pct": 17.593632834794626,
+      "speedup": 1.213498464257301,
+      "reference_image_0": {
+        "prediction": 3,
+        "max_abs_error": 0.000349036441065,
+        "fhe_vs_polynomial_logits": 0.000349036441069,
+        "fhe_vs_relu_logits": 0.00434992436084,
+        "boot_count": 38,
+        "fhe_encode_calls": 0,
+        "fused_bsgs_calls": 306
+      }
+    },
+    "squeezenet": {
+      "ring_dimension": 131072,
+      "slots": 65536,
+      "max_level": 25,
+      "boot_output_level": 9,
+      "stc_start_level": 13,
+      "param_sha256": "53ee558bdcd828b1144cfed5a9dce245a8e32babcd4931ff978bb98d1c16f13d",
+      "encode_mode": "stream",
+      "predictions": [
+        3,
+        8,
+        8,
+        0,
+        6,
+        6
+      ],
+      "labels": [
+        3,
+        8,
+        8,
+        0,
+        6,
+        6
+      ],
+      "v0": {
+        "key_count": 389,
+        "samples_ms": [
+          6532.226291,
+          6465.515316,
+          6411.410215,
+          6467.483842,
+          6479.885013,
+          6383.006074
+        ],
+        "mean_ms": 6441.460092,
+        "median_ms": 6465.515316,
+        "max_logits_delta_vs_v0": 0.0
+      },
+      "v1": {
+        "key_count": 389,
+        "samples_ms": [
+          6278.093036,
+          6279.780604,
+          6281.659491,
+          6273.600024,
+          6297.967367,
+          6270.418846
+        ],
+        "mean_ms": 6280.6852664,
+        "median_ms": 6279.780604,
+        "max_logits_delta_vs_v0": 0.00225533838000036
+      },
+      "v2": {
+        "key_count": 389,
+        "samples_ms": [
+          6692.545329,
+          6682.46169,
+          6850.159908,
+          6813.055179,
+          6700.896014,
+          6704.066651
+        ],
+        "mean_ms": 6750.1278884,
+        "median_ms": 6704.066651,
+        "max_logits_delta_vs_v0": 0.004471383500000314
+      },
+      "v3": {
+        "key_count": 391,
+        "samples_ms": [
+          6135.448522,
+          6091.380897,
+          6079.194462,
+          6103.688797,
+          6097.246072,
+          6098.690228
+        ],
+        "mean_ms": 6094.0400912000005,
+        "median_ms": 6097.246072,
+        "max_logits_delta_vs_v0": 0.002253191220000006
+      },
+      "latency_reduction_pct": 5.393497682792125,
+      "speedup": 1.05700979901686,
+      "reference_image_0": {
+        "prediction": 3,
+        "max_abs_error": 0.00174457484441,
+        "fhe_vs_polynomial_logits": 0.00174457484441,
+        "fhe_vs_relu_logits": 0.0724304845814,
+        "boot_count": 36,
+        "fhe_encode_calls": 0,
+        "fused_bsgs_calls": 325
+      }
+    }
+  },
+  "canonical_ntt_level_2_sha256": {
+    "base-n16.raw": "7f5a3d4f1326bf2324a1bfdad8516098589c8ce86cc7b0d9dda7d6c1e5723627",
+    "base-n17.raw": "35a52d704c433fddc3cae560901f303ac0aa6e04ff7a39dc4baa85f8aaabf38d",
+    "n16.raw": "7f5a3d4f1326bf2324a1bfdad8516098589c8ce86cc7b0d9dda7d6c1e5723627",
+    "n17.raw": "35a52d704c433fddc3cae560901f303ac0aa6e04ff7a39dc4baa85f8aaabf38d"
+  },
+  "profiling_resnet20_image_0": {
+    "cuda_event_fused": {
+      "method": "cuda_event_keyswitch_segments_v1",
+      "unit": "ms",
+      "KeyswitchTime": 505.0910738259554,
+      "Hybrid": 415.90320192370564,
+      "NonKeyswitchTime": 195.03516925033887,
+      "total": 1116.029445,
+      "numerical_passed": true
+    },
+    "cuda_event_split": {
+      "method": "cuda_event_keyswitch_segments_v1",
+      "unit": "ms",
+      "KeyswitchTime": 908.2168928384781,
+      "Hybrid": 0.0,
+      "NonKeyswitchTime": 452.4208031615219,
+      "total": 1360.637696,
+      "numerical_passed": true
+    },
+    "nsys_fused": {
+      "method": "nsys_keyswitch_segment_gpu_span_v1",
+      "unit": "ms",
+      "KeyswitchTime": 510.295008,
+      "Hybrid": 405.995827,
+      "NonKeyswitchTime": 249.64581700000002,
+      "total": 1165.936652,
+      "numerical_passed": true
+    }
+  }
+}

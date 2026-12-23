@@ -8,6 +8,10 @@ ResNet 卷积、Pooling 和 FC 的默认旋转组织已对齐到官方 AE 的已
 其他 CNN 复用其共享空间 Baby 的卷积分解。实现边界、服务器路径和验证记录见
 [AE 式模型实现](docs/ae-models.md)。
 
+本分支默认启用 [V3 推理优化](docs/inference-v3.md)。继续使用 CtS-first 和原有网络层级。
+N16 和 N17 的 ModUp 按 digit 并行，兼容的线性变换合并 BS/GS，并检查 FFT 明文能否压缩。
+升级后请重新编译，并为新的旋转集合重新生成缓存密钥。正常推理保留默认的 `--split-hybrid off`。
+
 ## 1. 在已有 Docker 环境中编译
 
 以下假设容器中的 CUDA、编译器和依赖已准备好，在仓库根目录执行。
@@ -261,7 +265,7 @@ python scripts/benchmark_nvtx.py \
 每段从首个 kernel 开始至最后一个 kernel 结束，包含段内间隔；residual 从完整 Inference 中扣除二者。
 拆分会改变执行路径并可能增加耗时，报告中保留所选模式。
 普通 `run_inference.py` 入口的拆分默认仍为 `off`。
-当前相减限定为无 kernel 重叠的执行，脚本发现重叠会拒绝发布这个差值。
+同一阶段允许多流重叠，按最早开始至最晚结束计一次。不同阶段重叠或阶段内混入无关 kernel 时拒绝相减。
 
 两次各自满足：
 

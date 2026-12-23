@@ -2,7 +2,7 @@
 
 NVTX 主口径 `nsys_keyswitch_segment_gpu_span_v1` 同时支持 `--split-hybrid on/off`，
 两者均按显式连续阶段的 GPU 首尾跨度统计，包含段内间隔。
-采集显式使用 `--cuda-event-trace=false`，关闭 Nsight 自身的 Event trace。
+若 `nsys profile --help` 提供该选项，采集会使用 `--cuda-event-trace=false` 关闭 Nsight 自身的 Event trace。
 保留 `BSFusedKernel` 的现有实现。CPU 使用同步操作墙钟；Event 在两种模式下均
 直接复用 `KsTraceSegment` 的进入/退出边界、分类和 ID，独立运行后与 NVTX 逐段配对。
 
@@ -84,7 +84,8 @@ residual 包含独立置换、其他 kernel、host、剩余空闲、输入、校
 只能从同次采集的 Inference 相减，不能从基线相减。
 
 分析器要求每个 KS kernel 有阶段归属，每个声明阶段有 GPU kernel，拒绝跨层、嵌套重复、
-阶段重叠、多 kernel stream 或跨度中夹入其他工作。KS 与 Hybrid 均检查覆盖和重叠；
+阶段重叠、跨 GPU context 或跨度中夹入其他工作。同一阶段的多流重叠只计一次。
+V3 中 `baby/prepare` 计入 KS，合并密钥乘法与明文累加的 `baby/fused_bsgs` 计入 Hybrid。
 旧二进制缺少标签时明确失败，不能静默退回旧口径。两种拆分模式的计时均不标记为旧 kernel 诊断。
 
 ## 导出 KS / NonKS 时间线

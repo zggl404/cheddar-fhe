@@ -148,8 +148,7 @@ difference between elapsed intervals and kernel activities from differences
 between separate runs. Report readback cost separately and do not subtract
 an empty-event calibration from real operation intervals.
 
-This first collector supports one host thread and the legacy default stream.
-It must be extended before using non-default streams or CUDA Graph replay.
+V3 records KS boundaries on the parent stream from one host thread. Each parallel region joins its workers before the ending marker. Within a stage, concurrent kernels contribute one elapsed span. Kernel sums remain diagnostic. CUDA Graph replay is outside this timing model.
 The GPU test `gpu_event_timing_test` checks nested ownership, exception
 restoration and overflow rejection; `tests/cuda_event_analysis_test.py` checks
 exclusive aggregation and rejects overlapping or repeated intervals.

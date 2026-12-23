@@ -42,6 +42,7 @@ JSON 额外提供整数纳秒、各操作独占耗时和调用次数，检查三
 | automorphism | Keyswitch | 旋转/共轭所需的独立置换 |
 | sparse_to_dense | Keyswitch | Boot 的专用 StD 乘密钥与修正；内部 ModDown 单独独占计时 |
 | key_correction | Keyswitch | 必要的原密文项修正，不包含网络结果累加 |
+| fused_bsgs | Hybrid | Baby 密钥乘法与 Giant 明文乘加的联合内核，拆分模式回退到分阶段计算 |
 | fused_baby | Keyswitch | baby-step KeyMult、必要修正、automorphism 融合；拆分模式保留融合 |
 | moddown_rescale | Hybrid | 联合 ModDown 与 Rescale |
 | automorphism_accum | Hybrid | 置换与多项累加融合 |

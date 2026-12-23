@@ -102,7 +102,7 @@ Boot 准备含 Boot key、EvalMod、CtS/StC 明文等。Linux 使用 launcher �
 CUDA Event 在 phase/source/part/op 所有者变化时向 legacy default stream 插入 event，
 用相邻边界形成互斥区间；每图完成后统一 synchronize/readback，不逐段同步。
 它包含区间内的 kernel、内存操作、设备空闲和 event 开销，不是纯 kernel busy time。
-当前实现限单 host thread、legacy default stream；换成多流前须扩展测量边界。
+推理使用单 host thread。计时边界位于父流，子流开始前等待父流，结束时父流等待所有子流。
 关闭此功能只取消计时用 event，编码器及内存分配器用于生命周期/流同步的 disable-timing event 仍保留。
 
 上述逐原语 Event 仅用于兼容历史 CSV。当前推理入口在 on/off 下都复用 NVTX 的
@@ -122,7 +122,7 @@ Inference 均值，包含当前 Inference 边界内输入、校验等工作，�
 `summarize_nvtx.py` 在 on/off 下使用相同的阶段跨度口径；off 为融合路径保留独立 Hybrid
 阶段，on 的 Hybrid 为 0。C++ 阶段标记更新后需重新编译；缺少融合阶段边界的旧 trace
 明确报错，不能自动回退到 kernel 时长之和。
-单 stream、launch 覆盖、阶段闭合及重叠均经过检查。
+V3 将同时执行密钥乘法和明文累加的 `fused_bsgs` 记入 Hybrid。检查单 GPU context、launch 覆盖、阶段闭合和跨阶段重叠。
 逐层起止时间与共享关系见 [KS 阶段报告](keyswitch-spans.md)。
 
 ## 输出与兼容性
