@@ -1,6 +1,6 @@
 # Cheddar · ResNet20 单卡主图计时与六分类报告
 
-在已有的 Linux CUDA 开发容器内运行。默认使用一张 NVIDIA H20（SM 90），执行 CIFAR-10 ResNet20 密文推理。脚本直接调用 CMake、NVCC 和 Nsight Systems，完成后在终端打印 Markdown 报告，并保存为 `report.md`。
+在已有的 Linux CUDA 12.x 开发容器内原生编译，默认使用一张 NVIDIA H20（SM 90）。脚本自动编译 ResNet20，分别测量主图延迟和六类 CUDA kernel 耗时，最后在终端打印 Markdown 报告并保存为 `report.md`。
 
 ## 1. 准备环境
 
@@ -18,19 +18,23 @@ cmake --version
 
 如果 CMake 缺失或版本过低，在当前 Python 环境运行 `python3 -m pip install cmake==3.29.6`。若 `nsys` 不在 PATH，脚本会搜索 `/opt/nvidia` 下常见的安装目录，也可以用 `export NSYS=/实际路径/nsys` 指定可执行文件。
 
-## 2. 一键运行
+## 2. 从 GitHub 克隆并运行
 
-在仓库根目录执行。使用源码压缩包时，解压后直接设置数据路径。
+### 首次运行，测试三组配置
+
+在容器内执行以下命令。只需将 `CIFAR_BIN` 改为已有的 CIFAR-10 二进制测试文件的完整路径，包含文件名 `test_batch.bin`。无需提前 build。
 
 ```bash
-# 远端已有分支时可先克隆
-# git clone --branch cheddar_cnn_ntt_profile --single-branch https://github.com/zggl404/cheddar-fhe.git
-# cd cheddar-fhe
+git clone --branch cheddar_cnn_ntt_profile --single-branch https://github.com/zggl404/cheddar-fhe.git
+cd cheddar-fhe
+
 export CIFAR_BIN=/data/cifar-10-batches-bin/test_batch.bin
-CUDA_ARCH=90 CONFIG=1 bash scripts/profile_resnet20.sh
+CUDA_ARCH=90 CONFIG=all bash scripts/profile_resnet20.sh
 ```
 
-将 `CIFAR_BIN` 改为已有的二进制测试文件路径，首次运行会自动编译。脚本按需下载 RMM 22.12 头文件和[ACE ResNet20 模型](https://github.com/ant-research/ace-compiler/blob/65f4493ec7475cfb6a2d9179138655a2a0f0d28f/model/resnet20_cifar10_pre.onnx)。仅在没有指定 `CIFAR_BIN` 时下载 [CIFAR-10 二进制测试数据](https://www.cs.toronto.edu/~kriz/cifar.html)，校验默认模型和测试集的 SHA-256，导出权重并缓存到 `build/profile-deps/`。缺少 ONNX 和 NumPy 时，脚本会通过 pip 安装到该缓存目录。编译使用 Release、GMP 和 NVTX。
+已有本分支源码时，从仓库根目录的 `export CIFAR_BIN=...` 这一步开始。只测一组时，将 `CONFIG=all` 换成 `CONFIG=1`、`2` 或 `3`。
+
+脚本按需下载 RMM 22.12 头文件和 [ACE ResNet20 模型](https://github.com/ant-research/ace-compiler/blob/65f4493ec7475cfb6a2d9179138655a2a0f0d28f/model/resnet20_cifar10_pre.onnx)。仅在未指定 `CIFAR_BIN` 时下载 [CIFAR-10 二进制测试数据](https://www.cs.toronto.edu/~kriz/cifar.html)。自动下载的模型和测试集会经过 SHA-256 校验。权重导出后缓存在 `build/profile-deps/`。缺少 ONNX 和 NumPy 时，脚本会通过 pip 安装到该缓存目录。编译使用 Release、GMP 和 NVTX。
 
 ### 选择参数
 
@@ -43,14 +47,14 @@ CUDA_ARCH=90 CONFIG=1 bash scripts/profile_resnet20.sh
 | 3 | 16 | 51 | 7 | 19 |
 
 ```bash
-# 首次编译并依次测试全部配置
-CONFIG=all bash scripts/profile_resnet20.sh
+# 编译并只测 Config 1
+CUDA_ARCH=90 CONFIG=1 bash scripts/profile_resnet20.sh
 
-# 已完成编译，直接重新采集 Config 2
-CONFIG=2 bash scripts/profile_resnet20.sh profile
+# 已编译本分支且源码没有变化，跳过编译，重新测 Config 2
+CUDA_ARCH=90 CONFIG=2 bash scripts/profile_resnet20.sh profile
 
 # 只编译，不采集
-JOBS=8 bash scripts/profile_resnet20.sh build
+CUDA_ARCH=90 JOBS=8 bash scripts/profile_resnet20.sh build
 ```
 
 默认使用第一个可见设备。可用 `CUDA_VISIBLE_DEVICES=1` 指定设备。其他架构可设 `CUDA_ARCH=80`（A100）或 `CUDA_ARCH=89`（RTX 4090）。编译和复测时保持相同的 `CUDA_ARCH`，每个架构使用独立的编译目录。
@@ -68,17 +72,21 @@ bash scripts/profile_resnet20.sh
 
 ## 3. 查看报告
 
-每次运行使用独立的 `validation/resnet20-profile-*/` 目录。标准输出为完整报告，进度和路径写入标准错误。`table.md` 保留原有六分类横表。
+每次运行使用独立的 `validation/resnet20-profile-*/` 目录。终端的 `Results:` 显示本次目录，`Report:` 显示完整报告路径。标准输出为完整报告，进度和路径写入标准错误。
 
 ```bash
-RUN=$(ls -dt validation/resnet20-profile-*/ | head -1)
-cat "${RUN}report.md"
+# 选择最近生成的完整报告
+RUN=$(dirname "$(ls -t validation/resnet20-profile-*/report.md | head -1)")
+cat "$RUN/report.md"
+
+# 只看六分类时间、百分比和调用次数
+cat "$RUN/table.md"
 
 # 使用已有日志和压缩 trace 重建报告，无需 GPU
 bash scripts/profile_resnet20.sh report "$RUN"
 ```
 
-每个配置依次输出四部分，参见[实测报告](docs/resnet20-profile.md)。
+每个配置依次输出四部分。仓库中的[示例报告](docs/resnet20-profile.md)来自 RTX 4080 SUPER，H20 的实测数字请查看本次运行生成的 `report.md`。
 
 | 部分 | 内容 |
 |---|---|
