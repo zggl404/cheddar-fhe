@@ -2,16 +2,30 @@
 
 `resnet_cifar` executes ResNet20/32/44/56/110 directly through the Cheddar C++
 API. It does not invoke or link a FHE compiler, and does not use the AE binary
-libraries. Parameters are initialized with the existing C++
+libraries. Default parameters are initialized with the existing C++
 `BootConfig -> ResolveBootConfig<uint32_t> -> NewParametersFromLiteral` API.
-`ResNetConfig()` in `ResNetCifar.cpp` defaults to the AE40-like profile used
-for the RTX 5090 measurements: N=65536, 16384 Boot slots, normal/Boot scale targets
-40/58 bits, short modulus target 50 bits, P budget 341 bits, CtS/StC 4/4,
-and log message ratio 5. `multiplicative_depth=8` means the Boot output level.
-StC starts at level 12, also the legacy `default_encryption_level`; the maximum
-level is 24. The resolver generates 37 main, 6 terminal, and 11 P primes
-(dnum=4), rather than loading the AE prime table. Actual per-level scales
-differ from the targets.
+`ResNetConfig()` uses N=65536, 16384 Boot slots, normal/Boot scale targets
+40/58 bits, short modulus target 50 bits, P budget 341 bits and log message ratio 5.
+ResNet20 and probes without weights default to 4 CtS, 8 EvalMod and 3 StC levels.
+StC starts at level 11 and the maximum level is 23. The resolver generates 39 main,
+2 terminal and 11 P primes (dnum=4). Actual per-level scales differ from the targets.
+`multiplicative_depth=8` keeps two Boots per activation, or 38 per ResNet20 image.
+
+Select a profile with `--resnet-config 1`, `2` or `3` on ResNet20. They share
+the scale targets, slot count and 4/8/3 Boot budget. Profiles 2 and 3 use the
+explicit prime pools and level pairs in [ResNet20Config.h](ResNet20Config.h).
+Each profile requires its own key set.
+
+| Config | Q limbs | P limbs | dnum | CtS → EvalMod → StC → output | Boots/image |
+|---|---:|---:|---:|---|---:|
+| 1 (default) | 41 | 11 | 4 | 23 → 19 → 11 → 8 | 38 |
+| 2 | 51 | 8 | 7 | 31 → 27 → 19 → 16 | 19 |
+| 3 | 51 | 7 | 8 | 31 → 27 → 19 → 16 | 19 |
+
+Use `--stc-levels 4` to reproduce the previous Scale40 profile from the published
+benchmarks (StC start 12, maximum level 24, 37 main and 6 terminal primes).
+This remains the Scale40 default for ResNet32/44/56/110. The ResNet worker accepts
+`--stc-levels 3` or `--stc-levels 4`. Generate separate keys for each parameter set.
 With `--log-format json`, each GPU run prints a JSON `PARAM` record with the requested profile, actual
 prime pools, level configuration, and actual normal scales.
 
@@ -101,11 +115,18 @@ ReLU uses an explicitly documented composite sign approximation with degrees
 15/15/27. The AE artifact does not provide its complete ReLU implementation;
 this is a source implementation of the same method, not a bitwise AE replica.
 Algebraic changes of intermediate coordinates keep the polynomial inputs and
-intermediate Boot values within [-1,1]. The schedule is:
+intermediate Boot values within [-1,1]. Config 1 uses the following schedule.
 
 ```text
 Boot -> level 8 -> poly1 -> 4 -> poly2 -> 0
 Boot -> level 8 -> poly3/2 -> 3 -> add 1/2, multiply original input -> 2
+```
+
+Configs 2 and 3 feed the L8 result straight into the third polynomial.
+The activation output remains L2, preserving the downstream convolution and skip levels.
+
+```text
+Boot -> 16 -> poly1 -> 12 -> poly2 -> 8 -> poly3/2 -> 3 -> add 1/2, multiply original input -> 2
 ```
 
 The coordinates are `z1=p1(x)/2`, `z2=p2(2*z1)/(7/4)`, and
@@ -144,3 +165,31 @@ categories and exclusive inference components. See the
 The AE-style convolution implementation has passed complete ResNet20 ciphertext
 inference on RTX 5090; see the [validation record](../docs/resnet-ae-validation.md)
 for memory, timing, numerical errors, and the limits of this verification.
+
+## ResNet20 profile comparison
+
+Build separate profiling and plaintext-reference workers in the same build
+tree. The following example targets SM 89. Set `NSYS` to the Nsight Systems
+executable if it is outside PATH. Use a fresh output directory on each run.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 \
+  -DBUILD_UNITTEST=OFF -DBUILD_RESNET_EXAMPLE=ON \
+  -DCHEDDAR_NVTX_TRACE=ON -DCHEDDAR_PLAINTEXT_REFERENCE=OFF
+cmake --build build --parallel 8 --target resnet_cifar resnet_cifar_reference
+bash scripts/benchmark_resnet20_configs.sh /path/to/test_batch.bin validation/resnet20-run
+python3 scripts/analyze_resnet20_configs.py validation/resnet20-run validation/resnet20-summary
+```
+
+The profiling worker pre-encodes the weights and runs independent traces on
+[0,1,2], [0,3,4] and [0,5]. Record 0 is warmup in each trace. Each process
+generates fresh keys. The analyzer checks kernel counts and sums against the
+NVTX audit before averaging over the five measured images. Concurrent kernels
+each contribute their full duration. A separate six-image run with profiling and plaintext checks
+disabled records per-image inference latency after one warmup. The reference worker checks images 0–5 with the timed ReLU range of 10.
+For the first 100 images the polynomial plaintext reference exceeds 10.
+The extended accuracy run uses a shared range of 20 after plaintext preflight,
+with the same strict 0.01 layer threshold. Set `ACCURACY_RANGE` to override this
+extended interval. To change the accuracy sample
+size, set `ACCURACY_COUNT` and pass the same value via `--count` to the analyzer
+(6 to 10000). Results include per-kernel and per-image CSVs and a JSON summary.

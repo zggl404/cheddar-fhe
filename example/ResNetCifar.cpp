@@ -8,13 +8,14 @@
 #include "extension/ResNetOps.h"
 #include "extension/ResNetPolynomial.h"
 #include "InferenceRun.h"
+#include "ResNet20Config.h"
 #include "common/Assert.h"
 
 using namespace cheddar;
 using namespace cheddar::resnet;
 namespace {
 using Clock=std::chrono::steady_clock;
-BootConfig ResNetConfig(int scale_bits) {
+BootConfig ResNetConfig(int scale_bits, int depth, int stc_levels) {
   BootConfig config;
   config.ring_dimension=65536;
   config.slot_count=kSlots;
@@ -24,12 +25,16 @@ BootConfig ResNetConfig(int scale_bits) {
   config.first_modulus_bits=scale_bits==40?50:56;
   config.auxiliary_modulus_bits=scale_bits==40?341:403;
   config.num_cts_levels=4;
-  config.num_stc_levels=scale_bits==40?4:3;
+  // Weightless probes follow the ResNet20 baseline. Keep deeper models' presets.
+  config.num_stc_levels=stc_levels ? stc_levels :
+      (scale_bits==40 && depth>20 ? 4 : 3);
   config.log_message_ratio=5;
   return config;
 }
-void PrintParameters(const BootConfig& config,const Parameter<Word>& param,const BootParameter& boot) {
-  std::cout<<"PARAM {\"initialization\":\"BootConfig\",\"word_bits\":32,\"ring_dimension\":"<<param.degree_
+void PrintParameters(const BootConfig& config,const Parameter<Word>& param,const BootParameter& boot,
+                     bool literal) {
+  std::cout<<"PARAM {\"initialization\":\""<<(literal?"ParametersLiteral":"BootConfig")
+    <<"\",\"word_bits\":32,\"ring_dimension\":"<<param.degree_
     <<",\"slots\":"<<config.slot_count<<",\"normal_scale_bits\":"<<config.normal_scale_bits
     <<",\"boot_scale_bits\":"<<config.boot_scale_bits<<",\"first_modulus_bits\":"<<config.first_modulus_bits
     <<",\"auxiliary_modulus_bits\":"<<config.auxiliary_modulus_bits
@@ -64,6 +69,8 @@ void PrintParameters(const BootConfig& config,const Parameter<Word>& param,const
 struct Options {
   std::string weights, cifar, mode="full";
   int start=0, count=1, max_blocks=1, probe_stage=2, baby_step=0, scale_bits=40;
+  int stc_levels=0;
+  int resnet_config=0;
   double relu_range=kRange;
   example::RunOptions run;
 };
@@ -82,6 +89,14 @@ Options Parse(int argc,char** argv) {
     else if(a=="--probe-stage") o.probe_stage=std::stoi(v);
     else if(a=="--baby-step") o.baby_step=std::stoi(v);
     else if(a=="--scale-bits") o.scale_bits=std::stoi(v);
+    else if(a=="--resnet-config") {
+      Require(v=="1" || v=="2" || v=="3","--resnet-config requires 1, 2 or 3");
+      o.resnet_config=std::stoi(v);
+    }
+    else if(a=="--stc-levels") {
+      Require(v=="3" || v=="4","--stc-levels requires 3 or 4");
+      o.stc_levels=std::stoi(v);
+    }
     else if(a=="--relu-range") o.relu_range=std::stod(v);
     else if(!o.run.Parse(a,v)) throw std::runtime_error("unknown option: "+a);
   }
@@ -402,10 +417,21 @@ int main(int argc,char** argv) {
       Reference(options,model,report);report.complete=true;return 0;
     }
     Encoder<Word>::SetGpuOnlyEncoding(true);
-    const auto config=ResNetConfig(options.scale_bits);
-    const auto resolved=ResolveBootConfig<Word>(config);
-    Require(resolved.slot_count==kSlots && resolved.boot.GetEndLevel()==8 &&
-            resolved.boot.GetStCStartLevel()==8+config.num_stc_levels,
+    if(options.resnet_config)
+      Require((model.depth==0 || model.depth==20) && options.scale_bits==40 &&
+              (!options.stc_levels || options.stc_levels==3),
+              "--resnet-config requires ResNet20, scale 40 and 3 StC levels");
+    auto config=ResNetConfig(options.scale_bits,model.depth,options.stc_levels);
+    const bool single_boot=options.resnet_config>=2;
+    if(single_boot) {
+      config.multiplicative_depth=16;
+      config.auxiliary_prime_count=options.resnet_config==2?8:7;
+      config.auxiliary_modulus_bits=31*config.auxiliary_prime_count;
+    }
+    const auto resolved=single_boot ? ResolveResNet20L16(options.resnet_config)
+                                    : ResolveBootConfig<Word>(config);
+    Require(resolved.slot_count==kSlots && resolved.boot.GetEndLevel()==config.multiplicative_depth &&
+            resolved.boot.GetStCStartLevel()==config.multiplicative_depth+config.num_stc_levels,
             "resolved parameters do not match the ResNet schedule");
     std::unique_ptr<Parameter<Word>> param;
     std::shared_ptr<Boot> context;
@@ -416,7 +442,7 @@ int main(int argc,char** argv) {
       MultiLevelCiphertext<Word>::StaticInit(*param,context->encoder_);
       client=std::make_unique<UserInterface<Word>>(context,true,options.run.key_mode,options.run.key_directory,options.run.WallTiming());
     });
-    if(options.run.Json())PrintParameters(config,*param,context->boot_param_);
+    if(options.run.Json())PrintParameters(config,*param,context->boot_param_,single_boot);
     else std::cout<<"Parameters\n  Model: ResNet"<<model.depth<<"\n  Ring dimension: "<<param->degree_<<"\n  Slots: "<<kSlots
       <<"\n  Word bits: 32\n  Normal / Boot scale bits: "<<options.scale_bits<<" / 58\n  Q / P primes: "<<param->GetMaxNumQ()<<" / "<<param->alpha_
       <<"\n  ReLU range: "<<options.relu_range<<"\n  Weights: "<<options.weights<<"\n  CIFAR: "<<options.cifar
@@ -493,7 +519,13 @@ int main(int argc,char** argv) {
         }
       }
       int prediction=-1;
-      if(options.mode=="full") {runner.Classify();runner.timing.Gpu(InferencePhase::ValidationOutput,[&]{prediction=runner.Prediction();});}
+      if(options.mode=="full") {
+        runner.Classify();
+        if(model.depth==20)
+          Require(runner.relu->BootCount()-previous_boots==(single_boot?19u:38u),
+                  "ResNet20 Boot count mismatch");
+        runner.timing.Gpu(InferencePhase::ValidationOutput,[&]{prediction=runner.Prediction();});
+      }
       runner.timing.Cpu(InferencePhase::ValidationOutput,[&]{
       auto stats=Encoder<Word>::GetEncodingStats();
       size_t free=0,total=0;cudaMemGetInfo(&free,&total);

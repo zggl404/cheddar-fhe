@@ -70,6 +70,8 @@ def main():
     entry.add_argument('--model', choices=MODELS)
     entry.add_argument('--binary', type=Path, help='advanced: direct C++ entry, including probes')
     parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
+    parser.add_argument('--resnet-config', choices=('1', '2', '3'),
+                        help='ResNet20 Scale40, CtS/EvalMod/StC 4/8/3: 1=L8 P11, 2=L16 P8, 3=L16 P7')
     parser.add_argument('--weights', type=Path, help='default: models/MODEL.bin')
     parser.add_argument('--cifar', type=Path)
     parser.add_argument('--count', type=int, default=1)
@@ -88,6 +90,10 @@ def main():
     parser.add_argument('--timing-dir', type=Path, help='retain raw timing evidence in a new directory')
     parser.add_argument('--log-format', choices=('human', 'json'), default='human')
     args, options = parser.parse_known_args()
+    if args.resnet_config:
+        if args.model and args.model != 'resnet20':
+            parser.error('--resnet-config is only supported for ResNet20')
+        options += ['--resnet-config', args.resnet_config]
     verbose = any(options[i:i+2] == ['--verbose', '1'] for i in range(len(options)))
     cpu, events, nvtx = args.time_cpu == 'on', args.time_cuda_event == 'on', args.time_nvtx == 'on'
     if args.key_mode != 'generate' and not args.key_dir:

@@ -2,6 +2,7 @@
 #include <stdexcept>
 
 #include "extension/BootParameterLiteral.h"
+#include "../example/ResNet20Config.h"
 
 using namespace cheddar;
 
@@ -340,6 +341,30 @@ void TestCapacityFallback() {
   std::cout << "Capacity fallback and preserved P budget checks passed\n";
 }
 
+void TestResNet20L16() {
+  using resnet::ResolveResNet20L16;
+  Invalid([] { ResolveResNet20L16(1); });
+  Invalid([] { ResolveResNet20L16(4); });
+  const auto p8 = ResolveResNet20L16(2);
+  const auto p7 = ResolveResNet20L16(3);
+  for (const auto* profile : {&p8, &p7}) {
+    const auto& params = profile->parameters;
+    const auto& boot = profile->boot;
+    Check(profile->slot_count == 16384 && params.log_degree == 16);
+    Check(params.log_default_scale == 40 && params.default_encryption_level == 19);
+    Check(params.main_primes.size() == 47 && params.terminal_primes.size() == 4);
+    Check(boot.GetMaxLevel() == 31 && boot.GetEvalModStartLevel() == 27);
+    Check(boot.GetStCStartLevel() == 19 && boot.GetEndLevel() == 16);
+  }
+  Check(p8.parameters.level_config == p7.parameters.level_config);
+  Check(p8.parameters.main_primes == p7.parameters.main_primes);
+  Check(p8.parameters.terminal_primes == p7.parameters.terminal_primes);
+  auto aux = p8.parameters.auxiliary_primes;
+  Check(aux.size() == 8);
+  aux.pop_back();
+  Check(aux == p7.parameters.auxiliary_primes);
+}
+
 int main() {
   for (int log_degree : {16,17}) {
     BootConfig config;
@@ -372,6 +397,7 @@ int main() {
   }
   Test<uint32_t>();
   Test<uint64_t>();
+  TestResNet20L16();
   TestSeparateScales();
   TestBootConfig();
   TestAutomaticFirstModulus();

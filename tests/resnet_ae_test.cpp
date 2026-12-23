@@ -12,8 +12,10 @@ using namespace cheddar::resnet;
 int main() {
   BootConfig config;config.slot_count=16384;config.multiplicative_depth=8;
   config.normal_scale_bits=40;config.boot_scale_bits=58;config.first_modulus_bits=50;
-  config.auxiliary_modulus_bits=341;config.num_stc_levels=4;
+  config.auxiliary_modulus_bits=341;config.num_stc_levels=3;
   auto resolved=ResolveBootConfig<Word>(config);
+  Require(resolved.boot.GetMaxLevel()==23 && resolved.boot.GetStCStartLevel()==11 &&
+          resolved.boot.GetEndLevel()==8, "ResNet20 4/8/3 level schedule mismatch");
   auto param=NewParametersFromLiteral(resolved.parameters);
   auto context=Boot::Create(*param,resolved.boot);
   UserInterface<Word> client(context,true);

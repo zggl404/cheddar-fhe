@@ -45,7 +45,9 @@ def main():
         temporary.replace(args.output / 'report.json')
 
     def run(name, options, expected_images=0):
-        command = [sys.executable,str(root/'scripts/run_inference.py'),'--binary',str(args.binary), '--log-format', 'json', '--verbose', '1', '--time-cpu', 'on', '--encode-mode', args.encode_mode, *map(str, options)]
+        # The all-depth regression suite compares one common 4/8/4 chain.
+        # benchmark_resnet20_configs.sh checks the three 4/8/3 profiles.
+        command = [sys.executable,str(root/'scripts/run_inference.py'),'--binary',str(args.binary), '--stc-levels', '4', '--log-format', 'json', '--verbose', '1', '--time-cpu', 'on', '--encode-mode', args.encode_mode, *map(str, options)]
         cell = dict(name=name, command=command, log=f'{name}.log', images=[], image_timings=[])
         report['cells'].append(cell)
         parameters = None

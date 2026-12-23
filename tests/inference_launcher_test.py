@@ -59,6 +59,8 @@ with tempfile.TemporaryDirectory(prefix='cheddar-launcher-test-') as temporary:
     binary = folder / 'build/example/resnet_cifar';binary.parent.mkdir(parents=True)
     worker = """import json,os,sys,time
 if '--fail' in sys.argv:raise SystemExit(7)
+if '--check-config' in sys.argv:
+    assert sys.argv[sys.argv.index('--resnet-config')+1]==sys.argv[sys.argv.index('--check-config')+1]
 if '--mode' in sys.argv:assert sys.argv[sys.argv.index('--mode')+1]=='blocks'
 assert os.environ['CHEDDAR_GPU_TRACE']=='0'
 assert os.environ['CHEDDAR_CUDA_EVENT_TRACE']=='0'
@@ -102,6 +104,13 @@ if sys.argv[sys.argv.index('--time-cpu')+1]=='on':
         assert result.returncode==code and 'CPU_TIMING ' not in result.stdout,result
     result=subprocess.run([*command,'--time-nvtx','on','--nsys',str(folder/'missing')],text=True,capture_output=True)
     assert result.returncode==2 and 'requires Nsight Systems' in result.stderr
+    for model, config, expected in [('resnet20','2',0), ('resnet20','3',0),
+                                    ('resnet20','4',2), ('resnet32','2',2)]:
+        result = subprocess.run([sys.executable, str(root/'scripts/run_inference.py'),
+            '--model', model, '--build-dir', str(folder/'build'), '--count', '2',
+            '--cifar', str(folder/'test_batch.bin'), '--resnet-config', config,
+            '--check-config', config], text=True, capture_output=True)
+        assert result.returncode == expected, result.stderr
     cnn=binary.with_name('cnn_cifar');cnn.write_text(binary.read_text());cnn.chmod(0o755)
     for model,extra in (('resnet110',['--check-defaults','1','--mode','blocks']),('vgg11',[])):
         result=subprocess.run([sys.executable,str(root/'scripts/run_inference.py'),'--model',model,'--build-dir',str(folder/'build'),'--cifar',str(folder/'test_batch.bin'),'--count','2',*extra],text=True,capture_output=True)

@@ -215,10 +215,13 @@ std::unique_ptr<PackedLinear> MakeClassifier(std::shared_ptr<Boot> context,
 }
 
 EvalReLU::EvalReLU(std::shared_ptr<Boot> context) : context_(std::move(context)) {
-  const int shift=context_->boot_param_.GetEndLevel()-8;
-  Require(shift==0||shift==1, "ReLU schedule requires Boot output level 8 or 9");
+  const int start=context_->boot_param_.GetEndLevel();
+  Require(start==8 || start==9 || start==16, "ReLU requires Boot output level 8, 9 or 16");
+  // L16 directly feeds the second polynomial's L8 result into the third.
+  // Keep the existing L8/L9 two-Boot schedules for the other profiles.
+  const int shift=start==9?1:0;
   output_level_=2+shift;
-  const int levels[]{8+shift,4+shift,8+shift}, outputs[]{4+shift,shift,3+shift};
+  const int levels[]{start,start-4,8+shift}, outputs[]{start-4,start-8,3+shift};
   polynomials_.reserve(3);
   for(int i=0;i<3;++i) {
     auto coefficients=StableSignPolynomials()[i];
@@ -243,8 +246,13 @@ void EvalReLU::Evaluate(Ct& output, const Ct& input, const EvkMap<Word>& keys, I
   observe("poly1",temporary);
   measure(InferencePhase::Activation,"poly2",[&]{polynomials_[1].Evaluate(context_,sign,temporary,keys.GetMultiplicationKey());});
   observe("poly2",sign);
-  measure(InferencePhase::Bootstrap,"boot_sign",[&]{context_->Boot(temporary,sign,keys);++boot_count_;});
-  observe("boot_sign",temporary);
+  if(context_->boot_param_.GetEndLevel()==16) {
+    Require(context_->param_.NPToLevel(sign.GetNP())==8,"single-Boot ReLU needs poly2 at L8");
+    temporary=std::move(sign);
+  } else {
+    measure(InferencePhase::Bootstrap,"boot_sign",[&]{context_->Boot(temporary,sign,keys);++boot_count_;});
+    observe("boot_sign",temporary);
+  }
   measure(InferencePhase::Activation,"poly3",[&]{polynomials_[2].Evaluate(context_,sign,temporary,keys.GetMultiplicationKey());});
   observe("poly3_half",sign);
   measure(InferencePhase::Activation,"final_multiply",[&]{
