@@ -57,6 +57,7 @@ set(CKKS_GPU_SOURCES
   # src/core/BigInt.cpp
   src/core/Container.cpp
   src/core/Context.cpp
+  src/core/Execution.cpp
   src/core/DeviceVector.cpp
   src/core/Encode.cpp
   src/core/Encode.cu

@@ -1,4 +1,5 @@
 #include "common/OperationProfile.h"
+#include "core/Execution.h"
 #include "common/Basic.cuh"
 #include "common/CommonUtils.h"
 #include "common/ConstantMemory.cuh"
@@ -525,8 +526,9 @@ void HoistHandler<word>::EvaluateFinalModDown(ConstContextPtr<word> context,
     return;
   }
   KsTraceSegment finish(ks_trace.finish,"finish",true,"hybrid");
-  mod_switcher.ModDownAndRescale(res_bx, final_accum.BxConstView());
-  mod_switcher.ModDownAndRescale(res_ax, final_accum.AxConstView());
+  gpu::parallel(
+      [&] { mod_switcher.ModDownAndRescale(res_bx, final_accum.BxConstView()); },
+      [&] { mod_switcher.ModDownAndRescale(res_ax, final_accum.AxConstView()); });
 
   res.SetScale(pt_scale_ * input_scale /
                context->param_.GetRescalePrimeProd(pt_level_));

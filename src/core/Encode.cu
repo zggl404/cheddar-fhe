@@ -1,4 +1,5 @@
 #include "core/Encode.h"
+#include "core/Execution.h"
 #include "common/Basic.cuh"
 
 #include <rmm/detail/error.hpp>
@@ -249,17 +250,17 @@ void Encoder<word>::SpecialFFTGPU(double2 *data, int slots, bool inverse) const 
   for (int n = slots; n > 1; n /= 2) ++log_slots;
   if (inverse) {
     if (slots > kEncodeTile)
-      SpecialFFTHead<true><<<slots / kEncodeTile, 256>>>(
+      SpecialFFTHead<true><<<slots / kEncodeTile, 256, 0, gpu::stream()>>>(
           data, log_slots, M_, gpu_twiddle_factors_.data(), gpu_galois_factors_.data());
     if (slots > 1)
-      SpecialFFTTail<true><<<(slots + kEncodeTile - 1) / kEncodeTile, 256>>>(
+      SpecialFFTTail<true><<<(slots + kEncodeTile - 1) / kEncodeTile, 256, 0, gpu::stream()>>>(
           data, slots, M_, gpu_twiddle_factors_.data(), gpu_galois_factors_.data());
   } else {
     if (slots > 1)
-      SpecialFFTTail<false><<<(slots + kEncodeTile - 1) / kEncodeTile, 256>>>(
+      SpecialFFTTail<false><<<(slots + kEncodeTile - 1) / kEncodeTile, 256, 0, gpu::stream()>>>(
           data, slots, M_, gpu_twiddle_factors_.data(), gpu_galois_factors_.data());
     if (slots > kEncodeTile)
-      SpecialFFTHead<false><<<slots / kEncodeTile, 256>>>(
+      SpecialFFTHead<false><<<slots / kEncodeTile, 256, 0, gpu::stream()>>>(
           data, log_slots, M_, gpu_twiddle_factors_.data(), gpu_galois_factors_.data());
   }
   RMM_CUDA_TRY(cudaGetLastError());
@@ -292,33 +293,34 @@ void Encoder<word>::Encode(Plaintext<word> &ptxt, int level, double scale,
   auto destroy_event = [](cudaEvent_t event) { cudaEventDestroy(event); };
   std::unique_ptr<std::remove_pointer_t<cudaEvent_t>, decltype(destroy_event)>
       upload_done(raw_event, destroy_event);
-  // Use the legacy stream, as does NTTHandler. All temporaries are per-call.
-  rmm::device_uvector<double2> data(slots, cudaStreamLegacy);
+  // Keep encoding and NTT on the same stream. All temporaries are per-call.
+  rmm::device_uvector<double2> data(slots, gpu::stream());
   if (message.size() < size_t(slots))
     RMM_CUDA_TRY(cudaMemsetAsync(data.data() + message.size(), 0,
-                                 (slots - message.size()) * sizeof(double2)));
+                                 (slots - message.size()) * sizeof(double2), gpu::stream()));
   RMM_CUDA_TRY(cudaMemcpyAsync(data.data(), message.data(),
                               message.size() * sizeof(Complex),
-                              cudaMemcpyHostToDevice));
-  if (upload_done) RMM_CUDA_TRY(cudaEventRecord(upload_done.get()));
+                              cudaMemcpyHostToDevice, gpu::stream()));
+  if (upload_done) RMM_CUDA_TRY(cudaEventRecord(upload_done.get(), gpu::stream()));
   SpecialFFTGPU(data.data(), slots, true);
   ptxt.ModifyNP(np);
   ptxt.SetNumSlots(slots);
   ptxt.SetScale(scale);
   if (slots < param_.degree_ / 2)
     RMM_CUDA_TRY(cudaMemsetAsync(ptxt.mx_.data(), 0,
-                                ptxt.mx_.size() * sizeof(word)));
+                                ptxt.mx_.size() * sizeof(word), gpu::stream()));
   DeviceVector<int32_t> invalid(needs_check ? 1 : 0);
   if (needs_check)
-    RMM_CUDA_TRY(cudaMemsetAsync(invalid.data(), 0, sizeof(int32_t)));
-  EncodeRNS<<<dim3((slots + threads - 1) / threads, np.GetNumTotal()), threads>>>(
+    RMM_CUDA_TRY(cudaMemsetAsync(invalid.data(), 0, sizeof(int32_t), gpu::stream()));
+  EncodeRNS<<<dim3((slots + threads - 1) / threads, np.GetNumTotal()), threads, 0, gpu::stream()>>>(
       ptxt.mx_.data(), data.data(), slots, log_slots, param_.degree_, 1.0 / slots, scale,
       param_.GetPrimesPtr(np), needs_check ? invalid.data() : nullptr);
   RMM_CUDA_TRY(cudaGetLastError());
   if (needs_check) {
     int invalid_host = 0;
-    RMM_CUDA_TRY(cudaMemcpy(&invalid_host, invalid.data(), sizeof(int),
-                           cudaMemcpyDeviceToHost));
+    RMM_CUDA_TRY(cudaMemcpyAsync(&invalid_host, invalid.data(), sizeof(int),
+                           cudaMemcpyDeviceToHost, gpu::stream()));
+    RMM_CUDA_TRY(cudaStreamSynchronize(gpu::stream()));
     if (invalid_host)
       throw std::invalid_argument("Encode: transformed/scaled coefficient overflow");
   }
@@ -357,10 +359,10 @@ void Encoder<word>::Decode(std::vector<Complex> &message,
   tmp.ModifyNP(np);
   auto view = tmp.View();
   ntt_handler_.INTT(view, np, ptxt.ConstView(), true);
-  rmm::device_uvector<double2> data(slots, cudaStreamLegacy);
+  rmm::device_uvector<double2> data(slots, gpu::stream());
   DeviceVector<word> digits(2 * slots * np.GetNumQ());
   DeviceVector<uint64_t> limbs(2 * slots * num_limbs);
-  DecodeCRT<<<(2 * slots + 127) / 128, 128>>>(
+  DecodeCRT<<<(2 * slots + 127) / 128, 128, 0, gpu::stream()>>>(
       data.data(), tmp.mx_.data(), digits.data(), limbs.data(), slots, log_slots,
       param_.degree_, np.GetNumQ(), num_limbs, scale,
       param_.GetPrimesPtr(np), param_.GetInvPrimesPtr(np), decode_inverses_.data(),
@@ -368,8 +370,9 @@ void Encoder<word>::Decode(std::vector<Complex> &message,
   RMM_CUDA_TRY(cudaGetLastError());
   SpecialFFTGPU(data.data(), slots, false);
   message.resize(slots);
-  RMM_CUDA_TRY(cudaMemcpy(message.data(), data.data(), slots * sizeof(double2),
-                          cudaMemcpyDeviceToHost));
+  RMM_CUDA_TRY(cudaMemcpyAsync(message.data(), data.data(), slots * sizeof(double2),
+                          cudaMemcpyDeviceToHost, gpu::stream()));
+  RMM_CUDA_TRY(cudaStreamSynchronize(gpu::stream()));
 }
 
 template <typename word>
@@ -381,7 +384,7 @@ void Encoder<word>::EncodeConstant(Constant<word> &constant, int level,
   const auto np = param_.LevelToNP(level, num_aux);
   constant.ModifyNP(np);
   constant.SetScale(scale);
-  EncodeConstantRNS<<<(np.GetNumTotal() + 127) / 128, 128>>>(
+  EncodeConstantRNS<<<(np.GetNumTotal() + 127) / 128, 128, 0, gpu::stream()>>>(
       constant.cx_.data(), number, scale, param_.GetPrimesPtr(np),
       param_.GetInvPrimesPtr(np), montgomery_r2_.data(), np.GetNumTotal(), np.GetNumQ(),
       param_.GetMaxNumTer() - np.num_ter_, param_.L_);

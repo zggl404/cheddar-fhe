@@ -1,4 +1,5 @@
 #include "common/OperationProfile.h"
+#include "core/Execution.h"
 #include "common/Assert.h"
 #include "common/Basic.cuh"
 #include "common/CommonUtils.h"
@@ -711,7 +712,7 @@ void ElementWiseHandler<word>::Add(
     InputPtrList<word, j> src2_ptr_list(src2);
     src2_ptr_list.extra_ = src2.at(0).QSize() - q_size;
 
-    kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, num_q_primes, src1_ptr_list, src2_ptr_list);
   });
 }
@@ -743,7 +744,7 @@ void ElementWiseHandler<word>::Sub(
     InputPtrList<word, j> src2_ptr_list(src2);
     src2_ptr_list.extra_ = src2.at(0).QSize() - q_size;
 
-    kernel::Sub<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::Sub<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, num_q_primes, src1_ptr_list, src2_ptr_list);
   });
 }
@@ -771,7 +772,7 @@ void ElementWiseHandler<word>::Neg(
     InputPtrList<word, j> src1_ptr_list(src1);
     src1_ptr_list.extra_ = src1.at(0).QSize() - q_size;
 
-    kernel::Neg<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::Neg<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, num_q_primes, src1_ptr_list);
   });
 }
@@ -804,7 +805,7 @@ void ElementWiseHandler<word>::Mult(
     InputPtrList<word, j> src2_ptr_list(src2);
     src2_ptr_list.extra_ = src2.at(0).QSize() - q_size;
 
-    kernel::Mult<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::Mult<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, inv_primes, num_q_primes, src1_ptr_list,
         src2_ptr_list);
   });
@@ -844,7 +845,7 @@ void ElementWiseHandler<word>::AddConst(
     InputPtrList<word, 1> src_const_ptr_list(src_const);
     src_const_ptr_list.extra_ = src_const.QSize() - num_q_primes;
 
-    kernel::AddConst<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::AddConst<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, num_q_primes, src1_ptr_list, src_const_ptr_list);
   });
 }
@@ -875,7 +876,7 @@ void ElementWiseHandler<word>::SubConst(
     InputPtrList<word, 1> src_const_ptr_list(src_const);
     src_const_ptr_list.extra_ = src_const.QSize() - num_q_primes;
 
-    kernel::SubConst<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::SubConst<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, num_q_primes, src1_ptr_list, src_const_ptr_list);
   });
 }
@@ -906,7 +907,7 @@ void ElementWiseHandler<word>::SubOppositeConst(
     InputPtrList<word, 1> src_const_ptr_list(src_const);
     src_const_ptr_list.extra_ = src_const.QSize() - num_q_primes;
 
-    kernel::SubOppositeConst<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::SubOppositeConst<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, num_q_primes, src1_ptr_list, src_const_ptr_list);
   });
 }
@@ -942,12 +943,12 @@ void ElementWiseHandler<word>::Tensor(
 
   if (src1.at(0).data() == src2.at(0).data() &&
       src1.at(1).data() == src2.at(1).data()) {
-    kernel::TensorSquare<word><<<grid_dim, kernel_block_dim_>>>(
+    kernel::TensorSquare<word><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, inv_primes, num_q_primes, src1_ptr_list);
   } else {
     InputPtrList<word, 2> src2_ptr_list(src2);
     src2_ptr_list.extra_ = src2.at(0).QSize() - q_size;
-    kernel::Tensor<word><<<grid_dim, kernel_block_dim_>>>(
+    kernel::Tensor<word><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, inv_primes, num_q_primes, src1_ptr_list,
         src2_ptr_list);
   }
@@ -995,7 +996,7 @@ void ElementWiseHandler<word>::Permute(
     src1_ptr_list.extra_ = src1.at(0).QSize() - q_size;
     src1_ptr_list.galois_factor_ = galois_factor;
 
-    kernel::Permute<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::Permute<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, num_q_primes, src1_ptr_list);
   });
 }
@@ -1023,7 +1024,7 @@ void ElementWiseHandler<word>::PermuteAccum(
     tmp.emplace_back(dst[j].TotalSize());sum.emplace_back(dst[j].TotalSize());
     tmp_view.push_back(tmp.back().View(dst[j].AuxSize()));sum_view.push_back(sum.back().View(dst[j].AuxSize()));
     tmp_const.push_back(tmp.back().ConstView(dst[j].AuxSize()));sum_const.push_back(sum.back().ConstView(dst[j].AuxSize()));
-    AssertTrue(cudaMemsetAsync(sum.back().data(),0,sum.back().size()*sizeof(word),cudaStreamLegacy)==cudaSuccess,"split accumulator initialization failed");
+    AssertTrue(cudaMemsetAsync(sum.back().data(),0,sum.back().size()*sizeof(word),gpu::stream())==cudaSuccess,"split accumulator initialization failed");
   }
   for(int i=0;i<num_accum;++i) {
     if(permute_amounts[i]) {
@@ -1032,7 +1033,7 @@ void ElementWiseHandler<word>::PermuteAccum(
   }
   if(extra)Add(sum_view,np,sum_const,srcs.back());
   for(int j=0;j<num_poly;++j)
-    AssertTrue(cudaMemcpyAsync(dst[j].data(),sum[j].data(),sum[j].size()*sizeof(word),cudaMemcpyDeviceToDevice,cudaStreamLegacy)==cudaSuccess,"split accumulator copy failed");
+    AssertTrue(cudaMemcpyAsync(dst[j].data(),sum[j].data(),sum[j].size()*sizeof(word),cudaMemcpyDeviceToDevice,gpu::stream())==cudaSuccess,"split accumulator copy failed");
 }
 
 template <typename word>
@@ -1129,44 +1130,44 @@ void ElementWiseHandler<word>::PermuteAccumWorker(
       // Hard-coded kernel launch
       switch (num_accum) {
         case 1:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0]);
           break;
         case 2:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1]);
           break;
         case 3:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2]);
           break;
         case 4:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3]);
           break;
         case 5:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4]);
           break;
         case 6:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4], src_ptr_list[5]);
           break;
         case 7:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4], src_ptr_list[5], src_ptr_list[6]);
           break;
         case 8:
-          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccumAdd<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, extra_ct, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4], src_ptr_list[5], src_ptr_list[6],
@@ -1180,44 +1181,44 @@ void ElementWiseHandler<word>::PermuteAccumWorker(
       // Hard-coded kernel launch
       switch (num_accum) {
         case 1:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0]);
           break;
         case 2:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1]);
           break;
         case 3:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2]);
           break;
         case 4:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3]);
           break;
         case 5:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4]);
           break;
         case 6:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4], src_ptr_list[5]);
           break;
         case 7:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4], src_ptr_list[5], src_ptr_list[6]);
           break;
         case 8:
-          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_>>>(
+          kernel::PermuteAccum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
               dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
               src_ptr_list[1], src_ptr_list[2], src_ptr_list[3],
               src_ptr_list[4], src_ptr_list[5], src_ptr_list[6],
@@ -1296,39 +1297,39 @@ void ElementWiseHandler<word>::Accum(
     // Hard-coded kernel launch
     switch (num_accum) {
       case 2:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1]);
         break;
       case 3:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1], src_ptr_list[2]);
         break;
       case 4:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1], src_ptr_list[2], src_ptr_list[3]);
         break;
       case 5:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1], src_ptr_list[2], src_ptr_list[3], src_ptr_list[4]);
         break;
       case 6:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1], src_ptr_list[2], src_ptr_list[3], src_ptr_list[4],
             src_ptr_list[5]);
         break;
       case 7:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1], src_ptr_list[2], src_ptr_list[3], src_ptr_list[4],
             src_ptr_list[5], src_ptr_list[6]);
         break;
       case 8:
-        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_>>>(
+        kernel::Sum<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
             dst_ptr_list, primes, num_q_primes, src_ptr_list[0],
             src_ptr_list[1], src_ptr_list[2], src_ptr_list[3], src_ptr_list[4],
             src_ptr_list[5], src_ptr_list[6], src_ptr_list[7]);
@@ -1508,46 +1509,46 @@ void ElementWiseHandler<word>::CPAccumWorker(
       switch (num_accum) {
         case 1:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(dst_ptr_list, primes,
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(dst_ptr_list, primes,
                                                 inv_primes, num_q_primes, src0,
                                                 src_ptr_list[0]);
           break;
         case 2:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1]);
           break;
         case 3:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2]);
           break;
         case 4:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3]);
           break;
         case 5:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4]);
           break;
         case 6:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4], src_ptr_list[5]);
           break;
         case 7:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4], src_ptr_list[5],
@@ -1555,7 +1556,7 @@ void ElementWiseHandler<word>::CPAccumWorker(
           break;
         case 8:
           kernel::CPAccumAdd<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes, src0,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4], src_ptr_list[5],
@@ -1569,46 +1570,46 @@ void ElementWiseHandler<word>::CPAccumWorker(
       switch (num_accum) {
         case 1:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(dst_ptr_list, primes,
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(dst_ptr_list, primes,
                                                 inv_primes, num_q_primes,
                                                 src_ptr_list[0]);
           break;
         case 2:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1]);
           break;
         case 3:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2]);
           break;
         case 4:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3]);
           break;
         case 5:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4]);
           break;
         case 6:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4], src_ptr_list[5]);
           break;
         case 7:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4], src_ptr_list[5],
@@ -1616,7 +1617,7 @@ void ElementWiseHandler<word>::CPAccumWorker(
           break;
         case 8:
           kernel::CPAccum<word, j, const_accum>
-              <<<grid_dim, kernel_block_dim_>>>(
+              <<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
                   dst_ptr_list, primes, inv_primes, num_q_primes,
                   src_ptr_list[0], src_ptr_list[1], src_ptr_list[2],
                   src_ptr_list[3], src_ptr_list[4], src_ptr_list[5],
@@ -1647,10 +1648,10 @@ void ElementWiseHandler<word>::ModUpToMax(DvView<word> &dst,
   int grid_dim = max_np.GetNumTotal() * param_.degree_ / kernel_block_dim_;
 
   if (base_primes.size() == 2) {
-    kernel::ModUpToMax2<word><<<grid_dim, kernel_block_dim_>>>(
+    kernel::ModUpToMax2<word><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst.data(), primes, base_primes.at(0), base_primes.at(1), src1.data());
   } else if (base_primes.size() == 1) {
-    kernel::ModUpToMax1<word><<<grid_dim, kernel_block_dim_>>>(
+    kernel::ModUpToMax1<word><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst.data(), primes, base_primes.at(0), src1.data());
   } else {
     Fail("ModUpToMax: Invalid base primes size");
@@ -1664,8 +1665,8 @@ void ElementWiseHandler<word>::ModUpToAux(DvView<word>& dst,const DvConstView<wo
   const auto base=param_.GetPrimeVector(param_.LevelToNP(-1));
   const auto* primes=param_.GetPrimesPtr(np);
   const int grid=np.num_aux_*param_.degree_/kernel_block_dim_;
-  if(base.size()==2)kernel::ModUpToMax2<word><<<grid,kernel_block_dim_>>>(dst.data(),primes,base[0],base[1],src.data());
-  else if(base.size()==1)kernel::ModUpToMax1<word><<<grid,kernel_block_dim_>>>(dst.data(),primes,base[0],src.data());
+  if(base.size()==2)kernel::ModUpToMax2<word><<<grid, kernel_block_dim_, 0, gpu::stream()>>>(dst.data(),primes,base[0],base[1],src.data());
+  else if(base.size()==1)kernel::ModUpToMax1<word><<<grid, kernel_block_dim_, 0, gpu::stream()>>>(dst.data(),primes,base[0],src.data());
   else Fail("auxiliary lift requires one or two base primes");
 }
 
@@ -1696,7 +1697,7 @@ void ElementWiseHandler<word>::MultImaginaryUnit(
     InputPtrList<word, 1> i_unit(src_i_unit);
     i_unit.extra_ = src_i_unit.QSize() - q_size;
 
-    kernel::MultImaginaryUnit<word, j><<<grid_dim, kernel_block_dim_>>>(
+    kernel::MultImaginaryUnit<word, j><<<grid_dim, kernel_block_dim_, 0, gpu::stream()>>>(
         dst_ptr_list, primes, inv_primes, num_q_primes, src1_ptr_list, i_unit);
   });
 }
