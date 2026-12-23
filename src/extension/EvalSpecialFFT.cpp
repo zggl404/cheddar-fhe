@@ -40,10 +40,12 @@ std::pair<int, int> EvalSpecialFFT<word>::BSGSSplit(int num_diag) const {
   switch (num_diag) {
     case 7:
     case 8:
-    case 15:
-      // consider using bs = 5;
-    case 16:
       bs = 4;
+      break;
+    case 15:
+    case 16:
+      // Stay within the fused BS tile while halving giant-step key switches.
+      bs = 8;
       break;
     case 31:
     case 32:
@@ -247,9 +249,12 @@ void EvalSpecialFFT<word>::PreparePlaintexts(ConstContextPtr<word> context) {
     // std::cout << "Pre rotation: " << pre_rotation << std::endl;
     // std::cout << "Additional pt rot: " << additional_pt_rot << std::endl;
 
+    const bool compress_plaintexts =
+        cts_stages_cumul > 0 && (full_slot_ || i != num_cts_phases - 1);
     cts_phases_.emplace_back(context, phase_matrix, cts_level - i,
                              context->param_.GetRescalePrimeProd(cts_level - i),
-                             bs, gs, pre_rotation, additional_pt_rot);
+                             bs, gs, pre_rotation, additional_pt_rot,
+                             compress_plaintexts);
     cts_stages_cumul += num_stages;
   }
 
@@ -306,8 +311,11 @@ void EvalSpecialFFT<word>::PreparePlaintexts(ConstContextPtr<word> context) {
 
     // double stc_scale = context->param_.GetScale(stc_level - i);
     double stc_scale = context->param_.GetRescalePrimeProd(stc_level - i);
+    const bool compress_plaintexts =
+        stc_stages_left > 0 && (full_slot_ || i != 0);
     stc_phases_.emplace_back(context, phase_matrix, stc_level - i, stc_scale,
-                             bs, gs, pre_rotation, additional_pt_rot);
+                             bs, gs, pre_rotation, additional_pt_rot,
+                             compress_plaintexts);
     stc_stages_cumul += num_stages;
   }
 }

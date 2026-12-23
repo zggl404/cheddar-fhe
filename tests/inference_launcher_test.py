@@ -137,6 +137,10 @@ if len(sys.argv)>1:
         assert result.returncode==0,result.stderr
         raw=json.loads(path.read_text());validate_run(raw)
         assert raw['hybrid_ns']==0 and raw['profile_operations']['shared_lift_common']['ns']>0
+        legacy=copy.deepcopy(raw)
+        for part in [legacy, *legacy['images']]:
+            del part['profile_operations']['fused_bsgs']
+        validate_run(legacy)
         raw['profile_operations']['shared_lift']['calls']=1
         try:validate_run(raw)
         except ValueError as error:assert 'unsplit hybrid operation' in str(error)

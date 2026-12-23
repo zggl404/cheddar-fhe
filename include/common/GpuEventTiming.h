@@ -40,7 +40,8 @@ struct GpuEventLabels {
 class GpuEventTiming {
  public:
   inline static thread_local GpuEventTiming* current=nullptr;
-  // shortcut: one host thread and the legacy default stream; extend before using other streams.
+  // KS markers run on the parent stream. parallel_for joins worker streams
+  // back to it before a segment closes on this host thread.
   explicit GpuEventTiming(size_t capacity=65536,bool ks_segments=false):ks_mode_(ks_segments) {
     if(!GpuEventEnabled())return;
     if(current)throw std::runtime_error("nested GPU event sessions");

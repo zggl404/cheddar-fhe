@@ -7,11 +7,20 @@ LEAF_FIELDS = ('input_ms', 'runtime_weight_prepare_ms', *FHE_FIELDS,
                'reference_ms', 'validation_output_ms', 'dispatch_ms')
 PROFILE_FIELDS = ('keyswitch_ms', 'non_keyswitch_ms', 'hybrid_ms')
 KEY_OPS = ('modup', 'pseudo_modup', 'key_mult', 'moddown', 'sparse_to_dense', 'key_correction', 'fused_baby')
-HYBRID_OPS = ('moddown_rescale', 'automorphism_accum', 'shared_lift')
+HYBRID_OPS = ('moddown_rescale', 'automorphism_accum', 'fused_bsgs', 'shared_lift')
 NON_KEY_OPS = ('automorphism', 'shared_lift_common')
 PROFILE_OPS = (*KEY_OPS, *HYBRID_OPS, *NON_KEY_OPS)
 SPLIT_FORBIDDEN_OPS = HYBRID_OPS
 IMAGE_FIELDS = ('inference_ms', 'fhe_eval_ms', *LEAF_FIELDS)
+
+
+def validate_gpu_overlap(analysis):
+    # Kernel duration sums can exceed wall time. Only use verified, disjoint
+    # stage spans for elapsed-time accounting in multi-stream reports.
+    spans = analysis.get('ks_spans') or {}
+    if any(row['kernel_overlap_ns'] for row in analysis['images']) and not (
+            spans.get('coverage_verified') and spans.get('disjoint_stage_spans')):
+        raise ValueError('overlapping kernels require verified disjoint stage spans')
 
 
 def close(actual, expected, label):
@@ -44,6 +53,8 @@ def validate_image(row):
         if row['inference_ns'] != row['keyswitch_ns'] + row['non_keyswitch_ns'] + row['hybrid_ns']:
             raise ValueError('operation wall-clock nanoseconds do not sum')
         ops = row['profile_operations']
+        # Earlier schema-v2 binaries had no combined BSGS kernel.
+        ops.setdefault('fused_bsgs', {'ns': 0, 'calls': 0})
         if row.get('split_hybrid', False) and any(ops[k]['ns'] or ops[k]['calls'] for k in SPLIT_FORBIDDEN_OPS):
             raise ValueError('unsplit hybrid operation remains in split execution')
         for name in PROFILE_OPS:

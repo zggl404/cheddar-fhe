@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from analyze_gpu_activity import analyze
-from inference_timing import validate_run
+from inference_timing import validate_gpu_overlap, validate_run
 from run_inference import MODELS, ROOT
 
 
@@ -125,8 +125,7 @@ def pair_result(baseline, profiled, analysis, warmup, numerical_gate='strict'):
     ids = [r['image'] for r in baseline['image_times']][warmup:]
     if analysis['measured_images'] != ids:
         raise ValueError('NVTX and wall timing used different measured images')
-    if any(r['kernel_overlap_ns'] for r in analysis['images']):
-        raise ValueError('overlapping kernels: duration sums cannot partition inference wall time')
+    validate_gpu_overlap(analysis)
     maximum = 0;predictions_match=True
     for before, after in zip(baseline['results'], profiled['results']):
         if before['prediction'] != after['prediction']:

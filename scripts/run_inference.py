@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from inference_timing import summarize, validate_run, validate_totals
+from inference_timing import validate_gpu_overlap, summarize, validate_run, validate_totals
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ('resnet20', 'resnet32', 'resnet44', 'resnet56', 'resnet110',
@@ -196,8 +196,7 @@ def main():
                 validate_run(wall)
                 if [r['image'] for r in wall['images']][args.warmup:] != analysis['measured_images']:
                     raise ValueError('NVTX and wall timing used different images')
-                if any(r['kernel_overlap_ns'] for r in analysis['images']):
-                    raise ValueError('overlapping kernels cannot partition inference elapsed time')
+                validate_gpu_overlap(analysis)
                 inference = sum(r['inference_ms'] for r in wall['images'][args.warmup:])/len(analysis['measured_images'])
                 key, hybrid = mean['keyswitch_span'], mean.get('hybrid_span', 0)
                 reports['NVTX'] = category_report(analysis['method'], 'same_run_inference_wall_with_ks_gpu_spans',

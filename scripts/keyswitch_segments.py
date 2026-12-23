@@ -7,7 +7,7 @@ import json
 KINDS = ('multkey', 'relinearize_rescale', 'baby', 'giant', 'sparse_to_dense',
          'shared_prepare', 'shared_finish', 'automorphism_accum', 'shared_lift')
 ZERO_LOGICAL_KINDS = ('shared_prepare', 'shared_finish', 'automorphism_accum', 'shared_lift')
-POLICY = ('KS/Hybrid spans follow explicitly classified execution stages; Baby preparation stays fused. '
+POLICY = ('KS/Hybrid spans follow explicitly classified execution stages; Combined BSGS is Hybrid. Within-stage GPU streams share one elapsed interval. '
           'Shared finishes are counted once. '
           'Duration is the sum of disjoint first-kernel-to-last-kernel spans, '
           'including internal gaps; it is not pure kernel busy time.')
@@ -62,9 +62,9 @@ def reconstruct(ranges, activities, output, images, measured):
     if not declared:
         raise ValueError('missing KS segment metadata; rebuild the inference binary')
     kernels = [r for r in activities if r['kind'] == 'kernel']
-    streams = {(r['device'], r['context'], r['stream']) for r in kernels if r['fhe']}
-    if len(streams) != 1:
-        raise ValueError('KS span attribution requires one GPU kernel stream; concurrent streams need a separate policy')
+    contexts = {(r['device'], r['context']) for r in kernels if r['fhe']}
+    if len(contexts) != 1:
+        raise ValueError('KS span attribution requires one GPU context')
     grouped, origins = defaultdict(list), {}
     for row in kernels:
         image = row['image']
@@ -87,6 +87,11 @@ def reconstruct(ranges, activities, output, images, measured):
         raise ValueError('KS segment has no correlated GPU kernel')
     ordered = sorted(kernels, key=lambda r: r['start_ns'])
     starts = [r['start_ns'] for r in ordered]
+    # A long-running kernel can start well before the previous launch.
+    # Check the entire preceding prefix without rescanning it for each span.
+    prefix_end = [0]
+    for row in ordered:
+        prefix_end.append(max(prefix_end[-1], row['end_ns']))
     segments = []
     for (image, _), rows in grouped.items():
         meta = rows[0]['ks']
@@ -94,7 +99,9 @@ def reconstruct(ranges, activities, output, images, measured):
         if len({r['layer'] for r in rows}) != 1:
             raise ValueError('KS segment crosses network layers')
         # Reject unrelated GPU work inside a span, including work on another stream.
-        lo, hi = max(0, bisect_left(starts, start)-1), bisect_left(starts, end)
+        lo, hi = bisect_left(starts, start), bisect_left(starts, end)
+        if prefix_end[lo] > start:
+            raise ValueError('KS span overlaps unrelated GPU work')
         for other in ordered[lo:hi]:
             if other['end_ns'] > start and (other['image'] != image or other['ks'] != meta):
                 raise ValueError('KS span overlaps unrelated GPU work')
@@ -153,5 +160,5 @@ def reconstruct(ranges, activities, output, images, measured):
     write_csv(output/'ks_units.csv', units)
     write_csv(output/'ks_layers.csv', layer_rows)
     return dict(method='nsys_keyswitch_segment_gpu_span_v1', policy=POLICY,
-                coverage_verified=True, images=per_image,
+                coverage_verified=True, disjoint_stage_spans=True, images=per_image,
                 files=['ks_segments.csv', 'ks_units.csv', 'ks_layers.csv'])

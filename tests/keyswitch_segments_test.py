@@ -9,6 +9,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from analyze_gpu_activity import analyze
+from inference_timing import validate_gpu_overlap
 
 with tempfile.TemporaryDirectory(prefix='cheddar-ks-segments-') as temporary:
     root = Path(temporary)
@@ -78,7 +79,17 @@ CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start INTEGER,end INTEGER,correlationId 
     reject('missing',"DELETE FROM NVTX_EVENTS WHERE text LIKE 'cheddar:ks:%'",'missing KS segment')
     reject('unowned',"DELETE FROM NVTX_EVENTS WHERE text LIKE '%multkey%'",'unowned KS/Hybrid kernel')
     reject('duplicate',"INSERT INTO NVTX_EVENTS SELECT * FROM NVTX_EVENTS WHERE text LIKE '%multkey%'",'nested KS segments')
-    reject('concurrent',"UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET streamId=2 WHERE correlationId=100",'one GPU kernel stream')
+    reject('context',"UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET contextId=2 WHERE correlationId=100",'one GPU context')
+    parallel=sqlite3.connect(root/'parallel.sqlite')
+    db.backup(parallel)
+    parallel.execute("UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET streamId=2,end=12028 WHERE correlationId=100")
+    parallel.commit()
+    parallel.close()
+    multi=analyze(root/'parallel.sqlite',root/'multi',1,split_hybrid=True)
+    validate_gpu_overlap(multi)
+    assert multi['images'][0]['kernel_overlap_ns']==8
+    assert multi['mean_ms']['keyswitch_span']==result['mean_ms']['keyswitch_span']
+    reject('long_overlap',"UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET streamId=2,start=11970,end=12004 WHERE correlationId=106; UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET start=11980,end=11990 WHERE correlationId=103",'unrelated GPU work')
     reject('foreign',"UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET start=12015,end=12018 WHERE correlationId=106",'unrelated GPU work')
     reject('wrong_category',"UPDATE NVTX_EVENTS SET text='cheddar:op:automorphism' WHERE text='cheddar:op:key_mult'",'category disagrees')
     # Fused final b/a reductions share one continuous Hybrid stage, including its internal gap.

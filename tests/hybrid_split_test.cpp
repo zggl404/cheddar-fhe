@@ -130,7 +130,11 @@ int main(int argc,char** argv) {
   }
   context->PrepareEvalMod();context->PrepareEvalSpecialFFT(slots,BootVariant::kImaginaryRemoving);
   EvkRequest request;context->AddRequiredRotations(request,slots);client.PrepareRotationKey(request);
-  measure(false,"boot",[&]{context->Boot(fused,input,client.GetEvkMap());});
+  const auto boot_native=measure(false,"boot",[&]{context->Boot(fused,input,client.GetEvkMap());});
+  const auto combined=boot_native.operations.calls[static_cast<size_t>(ProfileOp::FusedBSGS)];
+  Require(combined>0,"Boot did not exercise combined BSGS");
+  Require(param->NPToLevel(fused.GetNP())==config.multiplicative_depth,"Boot output level changed");
+  std::cout<<"CHECK boot combined_bsgs_calls="<<combined<<"\n";
   const auto boot_split=measure(true,"boot",[&]{context->Boot(split,input,client.GetEvkMap());});check(message,"boot");
   Require(boot_split.operations.calls[static_cast<size_t>(ProfileOp::SharedLiftCommon)]==1,"common short-base transform must run exactly once per Boot");
   Require(boot_split.operations.ns[static_cast<size_t>(ProfileOp::SharedLiftCommon)]>0,"shared prefix timing disappeared");

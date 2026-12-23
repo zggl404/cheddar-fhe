@@ -15,7 +15,7 @@ assert classify({'op':'key_correction','source':'rotation'}) == 'keyswitch'
 assert classify({'op':'automorphism','source':'rotation'},True) == 'other'
 assert classify({'op':'fused_baby','source':'linear_transform'},True) == 'keyswitch'
 assert classify({'op':'shared_lift_common','source':'sparse_to_dense'},True) == 'other'
-for op in ('moddown_rescale','automorphism_accum','shared_lift'):
+for op in ('moddown_rescale','automorphism_accum','shared_lift','fused_bsgs'):
     try: classify({'op':op,'source':'linear_transform'},True)
     except ValueError: pass
     else: raise AssertionError('accepted unsplit work: '+op)

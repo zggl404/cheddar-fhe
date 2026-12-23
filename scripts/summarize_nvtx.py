@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 
 from benchmark_nvtx import number
-from inference_timing import close, validate_run
+from inference_timing import validate_gpu_overlap, close, validate_run
 from keyswitch_timeline import generate
 
 
@@ -50,8 +50,7 @@ def summarize_model(source, target, model, count, warmup, split_hybrid=True):
         raise ValueError('NVTX split-hybrid mode disagrees with wall report')
     if analysis['measured_images'] != measured_ids:
         raise ValueError('NVTX and wall timing use different measured images')
-    if any(r['kernel_overlap_ns'] for r in analysis['images']):
-        raise ValueError('overlapping kernels cannot partition inference elapsed time')
+    validate_gpu_overlap(analysis)
     spans = analysis.get('ks_spans')
     if (analysis.get('method') != 'nsys_keyswitch_segment_gpu_span_v1' or
             not spans or not spans.get('coverage_verified')):
